@@ -589,4 +589,43 @@ final class GeneratorTroubleshootingTests: XCTestCase {
         )
         try contents.write(to: url, atomically: true, encoding: .utf8)
     }
+
+    // MARK: - Interrupted generation message
+
+    /// Owner screenshot, 2026-12-03, after a long wait for week 2: "API error: The network
+    /// connection dropped before Anthropic returned a complete structured response while
+    /// generating week 2. No recovery-engine week was applied, so you can safely retry."
+    /// It names internals ("structured response", "recovery-engine") and never says the likely
+    /// cause he can act on: the phone locking or leaving the app ends the connection.
+    func testDroppedConnectionMessageSaysWhyAndWhatToDo() {
+        let text = service.terminalGenerationError(
+            while: "generating week 2",
+            underlying: URLError(.networkConnectionLost)
+        ).localizedDescription
+        XCTAssertTrue(text.contains("week 2"), text)
+        XCTAssertTrue(text.localizedCaseInsensitiveContains("lock"), "names the phone locking: \(text)")
+        XCTAssertTrue(text.contains("Nothing was changed"), text)
+        XCTAssertTrue(text.localizedCaseInsensitiveContains("try again"), text)
+    }
+
+    /// Every transport failure that ends a generation reads in plain words, without the client's
+    /// internal vocabulary.
+    func testInterruptedGenerationMessagesCarryNoInternalJargon() {
+        let failures: [Error] = [
+            URLError(.networkConnectionLost),
+            URLError(.timedOut),
+            URLError(.notConnectedToInternet),
+            URLError(.cancelled),
+            URLError(.badServerResponse),
+            ClaudeError.parseError("Envelope parse failure: missing content array")
+        ]
+        for failure in failures {
+            let text = service.terminalGenerationError(while: "generating week 2", underlying: failure)
+                .localizedDescription
+            for jargon in ["API error", "recovery-engine", "structured response", "envelope", "transport"] {
+                XCTAssertFalse(text.localizedCaseInsensitiveContains(jargon), "\(failure): \(text)")
+            }
+            XCTAssertTrue(text.contains("Nothing was changed"), "\(failure): \(text)")
+        }
+    }
 }
