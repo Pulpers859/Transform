@@ -110,7 +110,7 @@ final class AnthropicClient {
         // means a task can instead sit waiting for a radio that never returns, burn a clock, and
         // fail with the SAME `.timedOut` code without Anthropic ever seeing it — nothing
         // generated, nothing billed, and nothing retried either. `ConnectivityWaitRecorder` now
-        // separates the two, so `shouldRetry(error:isFreeToRetry:)` retries only the case proven
+        // separates the two, so `shouldRetry(error:isFreeToRetry:appLeftForeground:)` retries only the case proven
         // never to have reached Anthropic — a stall AND zero body bytes sent — and still refuses
         // everything that could have been served and billed.
         //
@@ -286,7 +286,7 @@ final class AnthropicClient {
         let encodedBody = try JSONSerialization.data(withJSONObject: streamedBody)
         let requestID = String(UUID().uuidString.prefix(8))
         let startedAt = Date()
-        let lifecycleAtStart = AppLifecycleMonitor.shared.snapshot()
+        let lifecycleAtRequestStart = AppLifecycleMonitor.shared.snapshot()
         let profile = requestProfile(
             requestID: requestID,
             body: streamedBody,
@@ -296,7 +296,7 @@ final class AnthropicClient {
             context: context
         )
         var startDetails = profile
-        startDetails["lifecycle_start"] = lifecycleAtStart.phase.rawValue
+        startDetails["lifecycle_start"] = lifecycleAtRequestStart.phase.rawValue
 
         logRequest(
             requestID: requestID,
@@ -310,6 +310,11 @@ final class AnthropicClient {
             // Declared outside the `do` on purpose: the retry decision is made in the `catch`,
             // and whether this attempt stalled on connectivity is the fact that decision turns on.
             let waitRecorder = ConnectivityWaitRecorder()
+            // Per attempt, not per request: taken once before the loop, every attempt after the
+            // first phone lock reported `lifecycle_changed=true`, so the Network Log could not
+            // say which attempt the lock actually hit, and the retry rule below could not tell
+            // a drop caused by leaving the app from one that happened on screen.
+            let lifecycleAtStart = AppLifecycleMonitor.shared.snapshot()
             do {
                 var request = URLRequest(url: url)
                 request.httpMethod = "POST"
@@ -435,8 +440,15 @@ final class AnthropicClient {
                     didWaitForConnectivity: waitedForConnectivity
                 )
 
-                if shouldRetry(error: error, isFreeToRetry: waitRecorder.isFreeToRetry),
-                   attempt < allowedAttempts {
+                if Self.shouldRetry(
+                    error: error,
+                    isFreeToRetry: waitRecorder.isFreeToRetry,
+                    // An attempt that STARTED off screen (the phone locked during the backoff
+                    // sleep) counts too: its snapshot was taken already in the background, so
+                    // the counter alone would not have moved (reviewer finding).
+                    appLeftForeground: lifecycleAtStart.phase != .active
+                        || lifecycleAtEnd.generation != lifecycleAtStart.generation
+                ), attempt < allowedAttempts {
                     logRequest(
                         requestID: requestID,
                         event: "retry_scheduled",
@@ -709,8 +721,22 @@ final class AnthropicClient {
     /// and later times out on genuine model latency would have been retried as though it were
     /// free. Anything short of the full proof keeps the old behaviour: assume it may have been
     /// served and do not pay for it twice.
-    private func shouldRetry(error: Error, isFreeToRetry: Bool) -> Bool {
+    ///
+    /// A failure on an attempt that started off screen, or during which the app's state changed
+    /// at all (locked, switched away, or merely interrupted by Control Center, Notification
+    /// Center or a call banner), is held to the same proof. The broad reading can cost a retry
+    /// that would have worked (Wi-Fi switched off from Control Center); that costs the owner one
+    /// manual retry, not money. Owner, 2026-12-03: week 2 ended with "the network
+    /// connection dropped" after a long wait. `.networkConnectionLost` counted as transient and
+    /// was retried up to `maxAttempts` times per request, so a phone that auto-locked mid-stream
+    /// paid for fresh attempts that could not finish either, and each one lengthened the wait.
+    /// A drop while the app stayed on screen (a signal blip) is still retried as before.
+    /// Pinned by ConnectivityRetryTests.
+    static func shouldRetry(error: Error, isFreeToRetry: Bool, appLeftForeground: Bool) -> Bool {
         if let urlError = error as? URLError, urlError.code == .timedOut {
+            return isFreeToRetry
+        }
+        if appLeftForeground {
             return isFreeToRetry
         }
         return error.isTransientNetworkFailure
@@ -788,9 +814,14 @@ nonisolated enum ClaudeError: LocalizedError {
     case parseError(String)
     case noPhotos
     case invalidImage
+    /// A generation that ended because the request never completed (connection dropped, timed
+    /// out, unreachable, cut off). The message is written for the lifter and shown as-is, with
+    /// no "API error:" label (`ClaudeService.networkFailureError`).
+    case interrupted(String)
 
     var errorDescription: String? {
         switch self {
+        case .interrupted(let message): return message
         case .apiError(let msg): return "API error: \(msg)"
         case .emptyResponse: return "No response from Claude"
         case .parseError(let detail): return "Parse error: \(detail)"

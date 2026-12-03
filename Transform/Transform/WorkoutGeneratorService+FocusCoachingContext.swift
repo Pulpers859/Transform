@@ -804,39 +804,46 @@ extension ClaudeService {
         return "Previous structured response was unusable (\(error.localizedDescription)). Call the tool again with complete, valid fields."
     }
 
+    /// Any URLError counts, not only the transient ones: a non-transient one (e.g. a bad server
+    /// response) used to reach the owner as Foundation's raw "NSURLErrorDomain" text.
     func terminalGenerationError(while action: String, underlying error: Error) -> Error {
-        if error.isTransientNetworkFailure || error.isStructuredResponseEnvelopeFailure {
+        if error is URLError || error.isTransientNetworkFailure || error.isStructuredResponseEnvelopeFailure {
             return networkFailureError(while: action, underlying: error)
         }
 
         return error
     }
 
+    /// Owner-facing, in plain words (owner, 2026-12-03: the old text named "structured
+    /// response" and "recovery-engine week" and never the cause he can act on). "Nothing was
+    /// changed" holds because every generation path throws before inserting any day (e.g.
+    /// `WorkoutView.generateNextWeek` inserts only after the generator returns). Pinned by
+    /// GeneratorTroubleshootingTests.
     func networkFailureError(while action: String, underlying error: Error) -> ClaudeError {
-        ClaudeError.apiError("\(networkFailureSummary(for: error)) while \(action). No recovery-engine week was applied, so you can safely retry.")
+        ClaudeError.interrupted("\(networkFailureSummary(for: error, while: action)) Nothing was changed. Keep Transform open and try again; each try is a new AI call.")
     }
 
-    private func networkFailureSummary(for error: Error) -> String {
+    private func networkFailureSummary(for error: Error, while action: String) -> String {
         if let urlError = error as? URLError {
             switch urlError.code {
             case .timedOut:
-                return "The AI request timed out before Anthropic returned a complete structured response"
+                return "The AI request ran out of time while \(action). A weak or lost signal can cause this too."
             case .networkConnectionLost:
-                return "The network connection dropped before Anthropic returned a complete structured response"
+                return "The connection to the AI dropped while \(action). This usually happens when the phone locks, you switch apps, or the signal drops."
             case .notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
-                return "The AI request could not reach Anthropic reliably"
+                return "Transform couldn't reach the AI while \(action). Check your internet connection."
             case .cancelled:
-                return "The AI request was cancelled before completion"
+                return "The AI request was stopped before it finished while \(action)."
             default:
-                return "The AI request hit a transport error (\(urlError.code.rawValue))"
+                return "The connection to the AI failed while \(action) (error \(urlError.code.rawValue))."
             }
         }
 
         if error.isStructuredResponseEnvelopeFailure {
-            return "Anthropic returned an incomplete or malformed structured response envelope"
+            return "The AI's answer came back incomplete while \(action)."
         }
 
-        return "The AI request did not complete cleanly"
+        return "The AI request didn't finish while \(action)."
     }
 
     static func normalizedExerciseNameKey(_ name: String) -> String {

@@ -301,8 +301,9 @@ struct WorkoutView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     // A call cut off by the phone locking can still be billed, and the retry
-                    // pays again (`BackgroundWorkGrace` covers only a few seconds away).
-                    Text("Keep Transform open until this finishes. Locking your phone can stop it, and trying again costs another AI call.")
+                    // pays again. `BackgroundWorkGrace` keeps the screen on for the call and covers
+                    // only a few seconds away from the app.
+                    Text("The screen stays on until this finishes. Leaving Transform or locking the phone can stop it, and trying again costs another AI call.")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)

@@ -41,4 +41,43 @@ final class ScreenAwakePolicyTests: XCTestCase {
     func testAStampFarInTheFutureIsNotActivity() {
         XCTAssertFalse(awake(started: -3600))
     }
+
+    // MARK: - Claims (owner, 2026-12-03: week 2 dropped its connection after a long wait)
+    // Written with the fix: `ScreenAwakeClaims` is new, so there was no red step to run.
+
+    func testAnAICallKeepsTheScreenOnWithNoWorkoutOpen() {
+        var claims = ScreenAwakeClaims()
+        XCTAssertFalse(claims.keepAwake)
+        claims.beginAICall()
+        XCTAssertTrue(claims.keepAwake)
+        claims.endAICall()
+        XCTAssertFalse(claims.keepAwake)
+    }
+
+    /// Leaving a workout day clears only the day's claim; a week still generating keeps the
+    /// screen on.
+    func testClosingTheWorkoutDayDoesNotReleaseAGeneratingWeek() {
+        var claims = ScreenAwakeClaims()
+        claims.workoutSession = true
+        claims.beginAICall()
+        claims.workoutSession = false
+        XCTAssertTrue(claims.keepAwake)
+        claims.endAICall()
+        XCTAssertFalse(claims.keepAwake)
+    }
+
+    /// Overlapping calls release the screen only when the last one ends, and a stray extra end
+    /// cannot cancel a later call's claim.
+    func testOverlappingCallsAndAStrayEndKeepTheCountHonest() {
+        var claims = ScreenAwakeClaims()
+        claims.beginAICall()
+        claims.beginAICall()
+        claims.endAICall()
+        XCTAssertTrue(claims.keepAwake)
+        claims.endAICall()
+        claims.endAICall()
+        XCTAssertFalse(claims.keepAwake)
+        claims.beginAICall()
+        XCTAssertTrue(claims.keepAwake)
+    }
 }

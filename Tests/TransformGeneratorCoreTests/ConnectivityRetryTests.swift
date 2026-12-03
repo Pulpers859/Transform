@@ -81,4 +81,36 @@ final class ConnectivityRetryTests: XCTestCase {
         XCTAssertFalse(subject.isFreeToRetry)
         XCTAssertFalse(subject.didWaitForConnectivity)
     }
+
+    // MARK: - Drops while the app is away (owner, 2026-12-03)
+    // Written with the fix: the appLeftForeground rule is new, so there was no red step.
+
+    /// A drop on screen (a signal blip) is still retried.
+    func testADropWhileOnScreenIsRetried() {
+        XCTAssertTrue(AnthropicClient.shouldRetry(
+            error: URLError(.networkConnectionLost), isFreeToRetry: false, appLeftForeground: false))
+    }
+
+    /// A drop on an attempt during which the phone locked or the app was switched is not
+    /// retried: the fresh attempt cannot finish either, and it is another paid call.
+    func testADropAfterLeavingTheAppIsNotRetried() {
+        XCTAssertFalse(AnthropicClient.shouldRetry(
+            error: URLError(.networkConnectionLost), isFreeToRetry: false, appLeftForeground: true))
+        XCTAssertFalse(AnthropicClient.shouldRetry(
+            error: URLError(.notConnectedToInternet), isFreeToRetry: false, appLeftForeground: true))
+    }
+
+    /// Proof that nothing reached Anthropic still licenses a retry, wherever the app was.
+    func testAProvablyFreeAttemptIsRetriedEvenAfterLeavingTheApp() {
+        XCTAssertTrue(AnthropicClient.shouldRetry(
+            error: URLError(.networkConnectionLost), isFreeToRetry: true, appLeftForeground: true))
+    }
+
+    /// The timeout rule is unchanged by where the app was.
+    func testTimeoutsStillNeedProofOfBeingFree() {
+        XCTAssertFalse(AnthropicClient.shouldRetry(
+            error: URLError(.timedOut), isFreeToRetry: false, appLeftForeground: false))
+        XCTAssertTrue(AnthropicClient.shouldRetry(
+            error: URLError(.timedOut), isFreeToRetry: true, appLeftForeground: false))
+    }
 }

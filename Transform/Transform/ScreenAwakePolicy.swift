@@ -33,13 +33,63 @@ enum ScreenAwakePolicy {
         return idle >= -60 && idle <= idleLimit
     }
 
-    /// Applies the decision to the device. UIKit only; not covered by a test.
+    /// Everything currently asking for the screen to stay on. Each owner changes only its own
+    /// claim, so neither can switch the screen off under the other.
+    @MainActor private static var claims = ScreenAwakeClaims()
+
+    /// The workout day's claim (`shouldKeepAwake` above). Kept as `apply` so the day screen's
+    /// call sites read as before; it no longer overrides a paid AI call in flight.
     @MainActor
     static func apply(_ keepAwake: Bool) {
+        claims.workoutSession = keepAwake
+        push()
+    }
+
+    /// A paid AI call (week generation, body analysis) started or ended. See
+    /// `BackgroundWorkGrace`, which is the only caller.
+    @MainActor
+    static func beginAICall() {
+        claims.beginAICall()
+        push()
+    }
+
+    @MainActor
+    static func endAICall() {
+        claims.endAICall()
+        push()
+    }
+
+    /// Applies the combined decision to the device. UIKit only; not covered by a test.
+    @MainActor
+    private static func push() {
         #if canImport(UIKit)
+        let keepAwake = claims.keepAwake
         if UIApplication.shared.isIdleTimerDisabled != keepAwake {
             UIApplication.shared.isIdleTimerDisabled = keepAwake
         }
         #endif
     }
+}
+
+/// Who wants the screen kept on right now.
+///
+/// Owner, 2026-12-03: week 2 failed with "the network connection dropped" after a long wait.
+/// Nothing kept the screen on while a week generated, so auto-lock could fire mid-call; a
+/// locked phone sends Transform to the background, iOS suspends it once its short grace runs
+/// out, and the open connection to Anthropic dies. (That chain is reasoned from the code, not
+/// reproduced on his phone.) A running AI call now holds the screen on, as an active workout
+/// day already did. The two are separate claims because the day screen clears its own when it
+/// closes, and that must not release the screen while a week is still generating. A counter,
+/// not a flag, because calls can overlap. Pinned by ScreenAwakePolicyTests.
+nonisolated struct ScreenAwakeClaims: Equatable {
+    var workoutSession = false
+    private(set) var aiCallsInFlight = 0
+
+    var keepAwake: Bool { workoutSession || aiCallsInFlight > 0 }
+
+    mutating func beginAICall() { aiCallsInFlight += 1 }
+
+    /// Never below zero, so an unmatched end cannot cancel a later call's claim.
+    /// (`BackgroundWorkGrace` already ends each claim once; this is the second guard.)
+    mutating func endAICall() { aiCallsInFlight = max(0, aiCallsInFlight - 1) }
 }
