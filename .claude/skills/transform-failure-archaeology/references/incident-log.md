@@ -91,6 +91,33 @@ Format per incident: symptom → root cause → fix → doctrine ("do not re-fig
   one-set prescriptions can both pass while focus days and role floors regress.
   See `docs/GENERATOR_PLANNER_REFACTOR.md`, rejected pressdown experiment.
 
+## INC-10: Week generation cut off by the phone locking (arc `2d8fc6a` → `f8206c2`, 2026-12-03)
+
+- **Symptom**: week 2 failed after a long wait with "The network connection dropped before
+  Anthropic returned a complete structured response ... No recovery-engine week was applied".
+- **Evidence** (owner's Generator Lab Network Log, pasted 2026-12-04): both candidates started
+  13:35:42 / 13:35:46 with `lifecycle_start=active`; attempt 1 of each failed at 13:43:06 with
+  `error=The network connection was lost`, `category=app_lifecycle_interruption`,
+  `lifecycle_changed=true`. Earlier next-week calls in the same log took 98-119 s, so these two
+  sat 7+ minutes because the app had left the foreground. Attempts 2 and 3 of each also failed
+  (`lifecycle_end=inactive`), ending at 13:43:39 and 13:44:30: four extra requests that could
+  not succeed.
+- **Cause**: nothing held the screen on during a week generation (`ScreenAwakePolicy` covered
+  only an active workout day), so auto-lock backgrounded the app mid-stream; and
+  `.networkConnectionLost` was retried up to 3 times per request regardless of app state. The
+  2026-11-18 mitigation (`BackgroundWorkGrace`, ~30 s, plus "Keep Transform open" text) did not
+  cover auto-lock.
+- **Fix**: `BackgroundWorkGrace` holds the screen on until the call ends (`ScreenAwakeClaims`);
+  `AnthropicClient.shouldRetry(error:isFreeToRetry:appLeftForeground:)` retries an attempt that
+  started off screen or saw any app-state change only with proof nothing was sent; the lifecycle
+  snapshot is per attempt; plain `ClaudeError.interrupted` text. Tests: ScreenAwakePolicyTests,
+  ConnectivityRetryTests, GeneratorTroubleshootingTests (red at `2d8fc6a`, green at `f8206c2`,
+  run `47123532060`: 1112 testcases, 0 failures).
+- **Doctrine**: a minutes-long paid call on iOS needs the screen held on; a background grace
+  period is seconds, not minutes. Do not retry a dropped stream after the app left the
+  foreground. Read the Network Log's `category` and `lifecycle_changed` before theorising about
+  "network drops".
+
 ## Candidate entries (unverified details — confirm before citing)
 
 - Uniform prescription cleanup in sanitization and prompt-caching/model-ID changes in the Anthropic request path are mentioned in `transform-generator-audit` references as recent-change risks, but no incident narrative is recorded for them.
