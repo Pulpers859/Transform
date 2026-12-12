@@ -1613,7 +1613,9 @@ struct WorkoutView: View {
             summaryReps: entry.repsCompleted,
             repRange: range,
             effortSignal: effortSignal,
-            belowFloorStreak: streak
+            belowFloorStreak: streak,
+            // The newest session's own prescription: the same session `latestSetLogs` grades.
+            prescribedSets: lookup.prescribedSetsByKey[key]
         )
     }
 

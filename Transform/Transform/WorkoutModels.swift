@@ -1096,8 +1096,9 @@ class ExercisePerformanceLog {
 /// and every other set became invisible. This type instead treats a session as a set
 /// of (weight, reps) efforts and separates three roles:
 ///
-/// - `warmup`   : a ramp set below the working load.
+/// - `warmup`   : a ramp set below the working load, logged before it.
 /// - `working`  : the genuine working sets at the top sustained load.
+/// - `backOff`  : a set below the working load logged AFTER the first working-load set.
 /// - `anomaly`  : a lone load far above the robust center (median), e.g. `180` among
 ///                `90`s. Surfaced for confirmation rather than silently trusted.
 ///
@@ -1108,6 +1109,13 @@ struct WorkingSetAnalysis {
     enum Role {
         case warmup
         case working
+        /// Lighter than the working load and logged after it (by set number): the load was
+        /// dropped, or an extra lighter set was added. Never a warm-up.
+        ///
+        /// Before this role existed such sets were `.warmup`, so a session of 180 x 15 then
+        /// 175 x 15, 175 x 12, 115 x 15 against 4 x 12-15 was graded on its first set alone
+        /// and told to add load (owner session 2026-12-09, BackOffSetProgressionTests).
+        case backOff
         case anomaly
     }
 
@@ -1123,6 +1131,12 @@ struct WorkingSetAnalysis {
 
     let sets: [AnalyzedSet]
     let workingSets: [AnalyzedSet]
+    /// Sets dropped below the working load after it was reached. Kept OUT of `workingSets`,
+    /// so the effort signal, stall streak, top set and load translation read top-load sets
+    /// only. The progression verdict uses them only when no set count was prescribed, as
+    /// sets that did not reach the rep ceiling at the working load
+    /// (`WorkoutProgressionEngine.evaluate`).
+    let backOffSets: [AnalyzedSet]
     let anomalies: [AnalyzedSet]
     /// Representative top working load (heaviest non-anomalous weight). `nil` when no
     /// usable sets were logged.
@@ -1155,7 +1169,7 @@ struct WorkingSetAnalysis {
         // Weight 0 is a valid bodyweight set (reps still required); negative is junk.
         let valid = logs.filter { $0.weightLbs >= 0 && $0.repsCompleted > 0 }
         guard !valid.isEmpty else {
-            return WorkingSetAnalysis(sets: [], workingSets: [], anomalies: [],
+            return WorkingSetAnalysis(sets: [], workingSets: [], backOffSets: [], anomalies: [],
                                       workingWeight: nil, topWorkingSet: nil)
         }
 
@@ -1167,14 +1181,23 @@ struct WorkingSetAnalysis {
 
         let workingWeight = valid.filter { !isAnomaly($0.weightLbs) }.map(\.weightLbs).max()
         let band = (workingWeight ?? 0) * 0.025
+        func isAtWorkingLoad(_ w: Double) -> Bool {
+            guard let ww = workingWeight, !isAnomaly(w) else { return false }
+            return w >= ww - band - 0.001
+        }
+        // Order is the lifter's set number, the "Set N" they logged. A lighter set numbered
+        // after the first working-load set is a back-off; one numbered before it is a ramp.
+        let firstWorkingSetNumber = valid.filter { isAtWorkingLoad($0.weightLbs) }.map(\.setNumber).min()
 
         let analyzed: [AnalyzedSet] = valid.map { s in
             let e1rm = estimatedOneRepMax(weight: s.weightLbs, reps: s.repsCompleted)
             let role: Role
             if isAnomaly(s.weightLbs) {
                 role = .anomaly
-            } else if let ww = workingWeight, s.weightLbs >= ww - band - 0.001 {
+            } else if isAtWorkingLoad(s.weightLbs) {
                 role = .working
+            } else if let first = firstWorkingSetNumber, s.setNumber > first {
+                role = .backOff
             } else {
                 role = .warmup
             }
@@ -1186,6 +1209,7 @@ struct WorkingSetAnalysis {
         return WorkingSetAnalysis(
             sets: analyzed,
             workingSets: working,
+            backOffSets: analyzed.filter { $0.role == .backOff },
             anomalies: analyzed.filter { $0.role == .anomaly },
             workingWeight: workingWeight,
             // Reps break e1RM ties so bodyweight sessions (every e1RM is 0) still

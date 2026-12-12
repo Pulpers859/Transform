@@ -1434,7 +1434,8 @@ struct ExerciseCard: View {
             exerciseName: exercise.exerciseName,
             performanceHistory: performanceHistory,
             currentWeek: exercise.day?.weekNumber,
-            sessionRatings: sessionRatingsSignal
+            sessionRatings: sessionRatingsSignal,
+            prescribedSets: graded.prescribedSets
         )
         // An exercise rotated back in after two or more blocks away: its last numbers are old,
         // so hold them rather than build on them. Heuristic threshold (two 4-week blocks); not
@@ -3553,7 +3554,8 @@ struct ProgressionSuggestion {
         exerciseName: String,
         performanceHistory: [WorkoutPerformanceLogSnapshot] = [],
         currentWeek: Int? = nil,
-        sessionRatings: WorkoutEffortGovernance.Signal = .neutral
+        sessionRatings: WorkoutEffortGovernance.Signal = .neutral,
+        prescribedSets: Int? = nil
     ) -> ProgressionSuggestion? {
         let key = ExerciseWeightEntry.canonicalLookupKey(exerciseName)
         let repsSignal = WorkoutProgressionEngine.effortSignal(
@@ -3580,7 +3582,8 @@ struct ProgressionSuggestion {
             summaryReps: summaryRepsCompleted,
             repRange: repRange,
             effortSignal: effortSignal,
-            belowFloorStreak: belowFloorStreak
+            belowFloorStreak: belowFloorStreak,
+            prescribedSets: prescribedSets
         ) else { return nil }
 
         let weightText = formatWeight(decision.workingWeight)
@@ -3597,14 +3600,19 @@ struct ProgressionSuggestion {
         let atLoad = isBodyweight ? "at bodyweight" : "at \(weightText) lb"
         let holdLabel = isBodyweight ? "Hold bodyweight" : "Hold \(weightText) lb"
 
+        // The sets the verdict was judged against (prescribed, else logged incl. back-offs),
+        // so the majority below is the engine's own. "N of M sets" never shows fewer sets
+        // than were logged at the working load.
+        let judgedSlots = decision.setSlotCount > 0 ? decision.setSlotCount : decision.workingSetCount
+        let setSlots = max(judgedSlots, decision.workingSetCount)
         switch decision.kind {
         case .addLoad:
-            if decision.workingSetCount > 0 && decision.ceilingSetCount < decision.workingSetCount {
+            if decision.workingSetCount > 0 && decision.ceilingSetCount < setSlots {
                 return ProgressionSuggestion(
                     icon: "arrow.up.circle.fill",
                     text: isBodyweight
-                        ? "Add load — \(decision.ceilingSetCount) of \(setsLabel(decision.workingSetCount)) hit \(repRange.high) \(atLoad). Add ~\(nextText) lb external (ankle weight or dumbbell) next session"
-                        : "Add load — \(decision.ceilingSetCount) of \(setsLabel(decision.workingSetCount)) hit \(repRange.high) \(atLoad). Try \(nextText) lb next session",
+                        ? "Add load — \(decision.ceilingSetCount) of \(setsLabel(setSlots)) hit \(repRange.high) \(atLoad). Add ~\(nextText) lb external (ankle weight or dumbbell) next session"
+                        : "Add load — \(decision.ceilingSetCount) of \(setsLabel(setSlots)) hit \(repRange.high) \(atLoad). Try \(nextText) lb next session",
                     color: TFColor.success
                 )
             }
@@ -3665,7 +3673,7 @@ struct ProgressionSuggestion {
             )
         case .addRepsInRange:
             if decision.ceilingSetCount > 0 && decision.workingSetCount > 0 {
-                let majority = max(1, Int(ceil(Double(decision.workingSetCount) * 0.67)))
+                let majority = max(1, Int(ceil(Double(judgedSlots) * 0.67)))
                 if decision.ceilingSetCount < majority {
                     let needed = majority - decision.ceilingSetCount
                     return ProgressionSuggestion(

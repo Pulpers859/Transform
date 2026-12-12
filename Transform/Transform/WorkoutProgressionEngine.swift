@@ -40,6 +40,11 @@ struct WorkoutProgressionDecision: Equatable {
     /// this one. Carried so the cue can state how long the stall has run rather than
     /// asserting a stall the lifter has no way to check.
     let belowFloorStreak: Int
+    /// How many sets the session was judged against: the prescribed set count when it was
+    /// recorded, otherwise the sets logged at the working load plus back-off sets. The add-load
+    /// majority is taken of this, and the card's "N of M sets" uses it as M. 0 on the
+    /// summary-only path, whose copy never cites a count.
+    var setSlotCount: Int = 0
     let usedPerSetEvidence: Bool
     let effortSignal: WorkoutExerciseEffortSignal
 }
@@ -163,7 +168,8 @@ enum WorkoutProgressionEngine {
         summaryReps: Int?,
         repRange: RepRange,
         effortSignal: WorkoutExerciseEffortSignal = .insufficientEvidence,
-        belowFloorStreak: Int = 0
+        belowFloorStreak: Int = 0,
+        prescribedSets: Int? = nil
     ) -> WorkoutProgressionDecision? {
         if let workingWeight = analysis.workingWeight, !analysis.workingSets.isEmpty {
             let reps = analysis.workingSets.map(\.reps)
@@ -171,12 +177,26 @@ enum WorkoutProgressionEngine {
             let ceilingCount = reps.filter { $0 >= repRange.high }.count
             let belowFloorCount = reps.filter { $0 < repRange.low }.count
             let workingCount = reps.count
-            let majority = max(1, Int(ceil(Double(workingCount) * 0.67)))
+            // Load goes up when most of the PRESCRIBED sets reached the ceiling at the working
+            // load. Counting against the prescription, not against what was logged, means a
+            // lone heavy set with lighter ones cannot earn load whatever order the rows were
+            // entered in, and an extra lighter set after the prescription was finished (a
+            // burnout) does not count against it. Without a recorded prescription a back-off
+            // set stands in as a set not done at the working load; lighter sets numbered
+            // BEFORE the top load are then read as a ramp, so that legacy case still depends
+            // on entry order (BackOffSetProgressionTests). Warm-ups are stored apart from working sets
+            // (`ExercisePerformanceLog.warmupSetsJSON`), so a logged row is presumptively a
+            // prescribed set.
+            let slots: Int
+            if let prescribedSets, prescribedSets > 0 {
+                slots = prescribedSets
+            } else {
+                slots = workingCount + analysis.backOffSets.count
+            }
+            let majority = max(1, Int(ceil(Double(slots) * 0.67)))
 
             let repKind: ClaudeService.ProgressionVerdictKind
-            if let minimumReps, minimumReps >= repRange.high {
-                repKind = .addLoad
-            } else if let minimumReps, minimumReps < repRange.low {
+            if let minimumReps, minimumReps < repRange.low {
                 repKind = .holdBelowRange
             } else {
                 repKind = ceilingCount >= majority ? .addLoad : .addRepsInRange
@@ -208,6 +228,7 @@ enum WorkoutProgressionEngine {
                 ceilingSetCount: ceilingCount,
                 belowFloorSetCount: belowFloorCount,
                 belowFloorStreak: belowFloorStreak,
+                setSlotCount: slots,
                 usedPerSetEvidence: true,
                 effortSignal: effortSignal
             )
@@ -250,7 +271,8 @@ enum WorkoutProgressionEngine {
         summaryReps: Int?,
         repRange: RepRange,
         effortSignal: WorkoutExerciseEffortSignal = .insufficientEvidence,
-        belowFloorStreak: Int = 0
+        belowFloorStreak: Int = 0,
+        prescribedSets: Int? = nil
     ) -> WorkoutProgressionDecision? {
         evaluate(
             analysis: WorkingSetAnalysis.analyze(latestSetLogs),
@@ -258,7 +280,8 @@ enum WorkoutProgressionEngine {
             summaryReps: summaryReps,
             repRange: repRange,
             effortSignal: effortSignal,
-            belowFloorStreak: belowFloorStreak
+            belowFloorStreak: belowFloorStreak,
+            prescribedSets: prescribedSets
         )
     }
 

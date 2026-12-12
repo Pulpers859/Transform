@@ -1,9 +1,9 @@
 import XCTest
 @testable import Transform
 
-/// Sets logged AFTER the top load at a lighter weight are back-off sets, not warm-ups, and the
-/// progression verdict must count them as sets that did not reach the top of the range at the
-/// working load.
+/// The add-load verdict counts the sets that reached the rep ceiling at the working load
+/// against the PRESCRIBED set count, and lighter sets logged after the top load are back-offs,
+/// not warm-ups.
 ///
 /// Real session, 2026-12-09, Machine Leg Extension, prescribed 4 x 12-15 at RIR 2:
 /// 180 x 15, 175 x 15, 175 x 12, 115 x 15 (warm-up 100 x 15 logged separately). The working
@@ -12,9 +12,9 @@ import XCTest
 /// complete. Try 185 lb next session") and the next-week AI prompt ("increase load") said to go
 /// heavier after a session where the lifter could not hold 180 for a second set.
 ///
-/// The table covers the shapes around that one: a real ramp before the top load (still
-/// warm-ups), a single back-off after full sets (still earns load), back-offs that all hit the
-/// ceiling at a lighter load (do not prove the top load), and a top set under the floor.
+/// The table covers the shapes around that one. An independent audit of the first fix (back-off
+/// sets only) showed it still added load when the same sets were entered lighter-first, and
+/// that it would block load after an extra burnout set; those shapes are rows here.
 @MainActor
 final class BackOffSetProgressionTests: XCTestCase {
 
@@ -22,38 +22,45 @@ final class BackOffSetProgressionTests: XCTestCase {
         let name: String
         let sets: [(weight: Double, reps: Int)]
         let range: RepRange
+        /// nil: a session that predates the recorded prescription.
+        let prescribedSets: Int?
         let expectedKind: ClaudeService.ProgressionVerdictKind
-        /// Set numbers the analysis may call warm-ups. Anything logged after the top load is
-        /// never one.
-        let expectedWarmups: [Int]
+        /// Set numbers the analysis may call warm-ups; nil leaves the badge unpinned. A set
+        /// logged after the top load is never one.
+        let expectedWarmups: [Int]?
     }
 
     private let shapes: [Shape] = [
         Shape(name: "2026-12-09 leg extension: one set at 180, then dropped",
-              sets: [(180, 15), (175, 15), (175, 12), (115, 15)],
-              range: RepRange(low: 12, high: 15),
-              expectedKind: .addRepsInRange,
-              expectedWarmups: []),
-        Shape(name: "ramp before the top load, then three full sets",
-              sets: [(100, 10), (150, 8), (180, 15), (180, 15), (180, 15)],
-              range: RepRange(low: 12, high: 15),
-              expectedKind: .addLoad,
-              expectedWarmups: [1, 2]),
+              sets: [(180, 15), (175, 15), (175, 12), (115, 15)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 4, expectedKind: .addRepsInRange, expectedWarmups: []),
+        Shape(name: "2026-12-09 shape with no recorded prescription",
+              sets: [(180, 15), (175, 15), (175, 12), (115, 15)], range: RepRange(low: 12, high: 15),
+              prescribedSets: nil, expectedKind: .addRepsInRange, expectedWarmups: []),
+        Shape(name: "2026-12-09 sets entered lighter-first",
+              sets: [(115, 15), (175, 12), (175, 15), (180, 15)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 4, expectedKind: .addRepsInRange, expectedWarmups: nil),
+        Shape(name: "rising pyramid, only the last set at the top load",
+              sets: [(160, 15), (170, 15), (180, 15)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 3, expectedKind: .addRepsInRange, expectedWarmups: nil),
+        Shape(name: "legacy ramp logged in the work rows, then three full sets",
+              sets: [(100, 10), (150, 8), (180, 15), (180, 15), (180, 15)], range: RepRange(low: 12, high: 15),
+              prescribedSets: nil, expectedKind: .addLoad, expectedWarmups: [1, 2]),
         Shape(name: "three full sets at the top load, one back-off after",
-              sets: [(180, 15), (180, 15), (180, 15), (140, 15)],
-              range: RepRange(low: 12, high: 15),
-              expectedKind: .addLoad,
-              expectedWarmups: []),
+              sets: [(180, 15), (180, 15), (180, 15), (140, 15)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 4, expectedKind: .addLoad, expectedWarmups: []),
         Shape(name: "one top set, three lighter sets that all hit the ceiling",
-              sets: [(180, 15), (160, 15), (160, 15), (160, 15)],
-              range: RepRange(low: 12, high: 15),
-              expectedKind: .addRepsInRange,
-              expectedWarmups: []),
+              sets: [(180, 15), (160, 15), (160, 15), (160, 15)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 4, expectedKind: .addRepsInRange, expectedWarmups: []),
         Shape(name: "top set under the floor, back-off inside the range",
-              sets: [(180, 10), (150, 12)],
-              range: RepRange(low: 12, high: 15),
-              expectedKind: .holdBelowRange,
-              expectedWarmups: []),
+              sets: [(180, 10), (150, 12)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 2, expectedKind: .holdBelowRange, expectedWarmups: []),
+        Shape(name: "prescription finished at the top load, then a burnout set",
+              sets: [(180, 15), (180, 15), (100, 25)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 2, expectedKind: .addLoad, expectedWarmups: []),
+        Shape(name: "straight sets, every one at the ceiling",
+              sets: [(180, 15), (180, 15), (180, 15), (180, 15)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 4, expectedKind: .addLoad, expectedWarmups: []),
     ]
 
     private func logs(_ shape: Shape) -> [SetLogEntry] {
@@ -70,7 +77,8 @@ final class BackOffSetProgressionTests: XCTestCase {
                 latestSetLogs: sets,
                 summaryWeight: sets.map(\.weightLbs).max(),
                 summaryReps: sets.first?.repsCompleted,
-                repRange: shape.range
+                repRange: shape.range,
+                prescribedSets: shape.prescribedSets
             ), shape.name)
             XCTAssertEqual(decision.kind, shape.expectedKind, shape.name)
             XCTAssertTrue(decision.usedPerSetEvidence, shape.name)
@@ -81,8 +89,9 @@ final class BackOffSetProgressionTests: XCTestCase {
     func testSetsAfterTheTopLoadAreNeverWarmups() {
         for shape in shapes {
             let analysis = WorkingSetAnalysis.analyze(logs(shape))
+            guard let expected = shape.expectedWarmups else { continue }
             let warmups = analysis.sets.filter { $0.role == .warmup }.map(\.setNumber)
-            XCTAssertEqual(warmups, shape.expectedWarmups, shape.name)
+            XCTAssertEqual(warmups, expected, shape.name)
         }
     }
 
@@ -93,5 +102,16 @@ final class BackOffSetProgressionTests: XCTestCase {
         XCTAssertEqual(analysis.workingWeight, 180)
         XCTAssertEqual(analysis.workingSets.map(\.setNumber), [1])
         XCTAssertEqual(analysis.topWorkingSet?.setNumber, 1)
+        XCTAssertEqual(analysis.backOffSets.map(\.setNumber), [2, 3, 4])
+    }
+
+    /// The card's "hit 15 on N more sets" and "N of M sets" read these two counts.
+    func testDecemberSessionIsOneOfFourAtTheCeiling() throws {
+        let decision = try XCTUnwrap(WorkoutProgressionEngine.evaluate(
+            latestSetLogs: logs(shapes[0]), summaryWeight: 180, summaryReps: 15,
+            repRange: RepRange(low: 12, high: 15), prescribedSets: 4))
+        XCTAssertEqual(decision.ceilingSetCount, 1)
+        XCTAssertEqual(decision.setSlotCount, 4)
+        XCTAssertEqual(decision.workingWeight, 180)
     }
 }
