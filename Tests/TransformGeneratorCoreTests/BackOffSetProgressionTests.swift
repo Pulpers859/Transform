@@ -46,9 +46,21 @@ final class BackOffSetProgressionTests: XCTestCase {
         Shape(name: "legacy ramp logged in the work rows, then three full sets",
               sets: [(100, 10), (150, 8), (180, 15), (180, 15), (180, 15)], range: RepRange(low: 12, high: 15),
               prescribedSets: nil, expectedKind: .addLoad, expectedWarmups: [1, 2]),
+        // Stress review 2026-12-13: load is earned only once every prescribed set was done AT
+        // the working load. Dropping the weight for a set means it was not, however many reps
+        // the lighter set got; before this, 175 x 4 as the fourth set still said "Try 185".
         Shape(name: "three full sets at the top load, one back-off after",
               sets: [(180, 15), (180, 15), (180, 15), (140, 15)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 4, expectedKind: .addRepsInRange, expectedWarmups: []),
+        Shape(name: "three full sets, then the last set dropped and collapsed",
+              sets: [(180, 15), (180, 15), (180, 15), (175, 4)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 4, expectedKind: .addRepsInRange, expectedWarmups: []),
+        Shape(name: "one set at the working load short of the top, the rest full",
+              sets: [(180, 15), (180, 15), (180, 15), (180, 13)], range: RepRange(low: 12, high: 15),
               prescribedSets: 4, expectedKind: .addLoad, expectedWarmups: []),
+        Shape(name: "session stopped after 3 of 6 prescribed sets",
+              sets: [(180, 15), (180, 15), (180, 15)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 6, expectedKind: .addRepsInRange, expectedWarmups: []),
         Shape(name: "one top set, three lighter sets that all hit the ceiling",
               sets: [(180, 15), (160, 15), (160, 15), (160, 15)], range: RepRange(low: 12, high: 15),
               prescribedSets: 4, expectedKind: .addRepsInRange, expectedWarmups: []),

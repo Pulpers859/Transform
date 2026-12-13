@@ -139,6 +139,9 @@ final class ProgressionStressTests: XCTestCase {
             if decision.kind == .addLoad {
                 XCTAssertGreaterThanOrEqual(decision.ceilingSetCount, majority(decision.setSlotCount),
                                             "iteration \(i): \(session.rows) presc \(String(describing: session.prescribedSets))")
+                // Every judged set was done at the working load.
+                XCTAssertGreaterThanOrEqual(decision.workingSetCount, decision.setSlotCount,
+                                            "iteration \(i): \(session.rows) presc \(String(describing: session.prescribedSets))")
             }
         }
     }
@@ -158,6 +161,30 @@ final class ProgressionStressTests: XCTestCase {
                                             "iteration \(i): set \(working.setNumber) of \(session.rows)")
             }
         }
+    }
+
+    /// 7. Dropping the load on a later working-load set never earns load that the session did
+    /// not already earn (stress review 2026-12-13: 180 x 15 x 3 then 180 x 10 held, while
+    /// 180 x 15 x 3 then 175 x 4 said "Try 185"). Limited to sessions that logged no more
+    /// working-load sets than were judged, and with no typo-flagged set before or after.
+    func testDroppingTheLoadOnALaterSetNeverEarnsLoad() {
+        var rng = SeededGenerator(state: 7)
+        var checked = 0
+        for i in 0..<iterations {
+            let session = randomSession(&rng)
+            let analysis = WorkingSetAnalysis.analyze(session.logs)
+            guard let original = verdict(session), original.kind != .addLoad,
+                  analysis.anomalies.isEmpty, analysis.workingSets.count >= 2,
+                  original.workingSetCount <= original.setSlotCount,
+                  let last = analysis.workingSets.map(\.setNumber).max() else { continue }
+            var dropped = session
+            dropped.rows[last - 1].weight *= 0.8
+            guard WorkingSetAnalysis.analyze(dropped.logs).anomalies.isEmpty else { continue }
+            checked += 1
+            XCTAssertNotEqual(verdict(dropped)?.kind, .addLoad,
+                              "iteration \(i): \(session.rows) -> \(dropped.rows) presc \(String(describing: session.prescribedSets))")
+        }
+        XCTAssertGreaterThan(checked, 100, "the property must actually be exercised")
     }
 
     /// 5. Every logged set gets exactly one role, and back-offs are never numbered before the
