@@ -70,6 +70,18 @@ final class BackOffSetProgressionTests: XCTestCase {
         Shape(name: "prescription finished at the top load, then a burnout set",
               sets: [(180, 15), (180, 15), (100, 25)], range: RepRange(low: 12, high: 15),
               prescribedSets: 2, expectedKind: .addLoad, expectedWarmups: []),
+        // Stress re-review 2026-12-13: a set the lifter dropped the weight for still has to
+        // reach the rep floor. Before, 180 x 15 then 175 x 8, 175 x 6, 170 x 5 read as "inside
+        // the target" to the card and to next week's AI prompt.
+        Shape(name: "one top set, then lighter sets that fell under the floor",
+              sets: [(180, 15), (175, 8), (175, 6), (170, 5)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 4, expectedKind: .holdBelowRange, expectedWarmups: []),
+        Shape(name: "no recorded prescription: top set then a back-off under the floor",
+              sets: [(180, 15), (150, 8)], range: RepRange(low: 12, high: 15),
+              prescribedSets: nil, expectedKind: .holdBelowRange, expectedWarmups: []),
+        Shape(name: "prescription done at the top load, then a burnout under the floor",
+              sets: [(180, 15), (180, 15), (100, 6)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 2, expectedKind: .addLoad, expectedWarmups: []),
         Shape(name: "straight sets, every one at the ceiling",
               sets: [(180, 15), (180, 15), (180, 15), (180, 15)], range: RepRange(low: 12, high: 15),
               prescribedSets: 4, expectedKind: .addLoad, expectedWarmups: []),
@@ -115,6 +127,33 @@ final class BackOffSetProgressionTests: XCTestCase {
         XCTAssertEqual(analysis.workingSets.map(\.setNumber), [1])
         XCTAssertEqual(analysis.topWorkingSet?.setNumber, 1)
         XCTAssertEqual(analysis.backOffSets.map(\.setNumber), [2, 3, 4])
+    }
+
+    /// The card's "3 of 4 sets finished under 12" reads this count.
+    func testLighterSetsUnderTheFloorCountAsMisses() throws {
+        let decision = try XCTUnwrap(WorkoutProgressionEngine.evaluate(
+            latestSetLogs: logs(shapes.first { $0.name.hasPrefix("one top set, then lighter sets") }!),
+            summaryWeight: 180, summaryReps: 15, repRange: RepRange(low: 12, high: 15), prescribedSets: 4))
+        XCTAssertEqual(decision.belowFloorSetCount, 3)
+    }
+
+    /// Two such sessions in a row are a stall at the working load, so the drop-load verdict can
+    /// fire. Before, the streak read working-load sets only and never saw the collapse.
+    func testRepeatedCollapseOnLighterSetsIsAStall() {
+        let rows: [(Double, Int)] = [(180, 15), (175, 8), (175, 6), (170, 5)]
+        let collapse: [SetLogEntry] = rows.enumerated().map {
+            SetLogEntry(setNumber: $0.offset + 1, weightLbs: $0.element.0, repsCompleted: $0.element.1)
+        }
+        let history = [0, 7].map { daysAgo in
+            WorkoutPerformanceLogSnapshot(
+                canonicalExerciseKey: "machine leg extension",
+                loggedAt: Date(timeIntervalSince1970: 1_000_000 - Double(daysAgo) * 86_400),
+                setLogs: collapse,
+                prescribedSets: 4
+            )
+        }
+        XCTAssertEqual(WorkoutProgressionEngine.belowFloorStreak(
+            for: "machine leg extension", from: history, workingWeight: 180, repFloor: 12), 2)
     }
 
     /// The card's "hit 15 on N more sets" and "N of M sets" read these two counts.

@@ -179,7 +179,11 @@ final class ProgressionStressTests: XCTestCase {
                   let last = analysis.workingSets.map(\.setNumber).max() else { continue }
             var dropped = session
             dropped.rows[last - 1].weight *= 0.8
-            guard WorkingSetAnalysis.analyze(dropped.logs).anomalies.isEmpty else { continue }
+            // Lowering the only top-load set moves the working load itself (205 -> 200), which
+            // is a different load to judge, not a drop below it. Found by mirror fuzzing.
+            let droppedAnalysis = WorkingSetAnalysis.analyze(dropped.logs)
+            guard droppedAnalysis.anomalies.isEmpty,
+                  droppedAnalysis.workingWeight == analysis.workingWeight else { continue }
             checked += 1
             XCTAssertNotEqual(verdict(dropped)?.kind, .addLoad,
                               "iteration \(i): \(session.rows) -> \(dropped.rows) presc \(String(describing: session.prescribedSets))")
