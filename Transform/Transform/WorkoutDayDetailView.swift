@@ -3672,8 +3672,24 @@ struct ProgressionSuggestion {
                 color: TFColor.warning
             )
         case .addRepsInRange:
+            let majority = max(1, Int(ceil(Double(judgedSlots) * 0.67)))
+            // Not every judged set was done at the working load: some were lighter, or are not
+            // logged yet. State the whole target, which stays the same set after set until every
+            // judged set is at the working load, rather than a count of sets still to hit (that
+            // read "1 more set" after set 2 of 4, then "finish all sets" after set 3).
+            if decision.workingSetCount > 0 && decision.workingSetCount < judgedSlots {
+                let stay = isBodyweight ? "Stay at bodyweight" : "Stay at \(weightText) lb"
+                let every = judgedSlots == 2 ? "both" : "all \(judgedSlots)"
+                let target = majority >= judgedSlots
+                    ? "get \(every) sets to \(repRange.high) reps here"
+                    : "do all \(judgedSlots) sets here, \(majority) of them for \(repRange.high) reps,"
+                return ProgressionSuggestion(
+                    icon: "arrow.right.circle.fill",
+                    text: "\(stay): \(target) before adding",
+                    color: TFColor.info
+                )
+            }
             if decision.ceilingSetCount > 0 && decision.workingSetCount > 0 {
-                let majority = max(1, Int(ceil(Double(judgedSlots) * 0.67)))
                 if decision.ceilingSetCount < majority {
                     let needed = majority - decision.ceilingSetCount
                     return ProgressionSuggestion(

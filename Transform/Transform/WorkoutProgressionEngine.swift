@@ -195,11 +195,16 @@ enum WorkoutProgressionEngine {
             }
             let majority = max(1, Int(ceil(Double(slots) * 0.67)))
 
+            // And every judged set must have been done AT the working load. A set the lifter
+            // dropped the weight for, or a prescribed set not logged yet, means the load is not
+            // owned, however many reps the lighter set got. Without this, 180 x 15 x 3 then
+            // 175 x 4 earned "Try 185" while 180 x 15 x 3 then 180 x 10 held
+            // (BackOffSetProgressionTests, ProgressionStressTests property 7).
             let repKind: ClaudeService.ProgressionVerdictKind
             if let minimumReps, minimumReps < repRange.low {
                 repKind = .holdBelowRange
             } else {
-                repKind = ceilingCount >= majority ? .addLoad : .addRepsInRange
+                repKind = ceilingCount >= majority && workingCount >= slots ? .addLoad : .addRepsInRange
             }
             // Holding is the right answer the FIRST time a session lands under the floor —
             // one hard session proves nothing about the load. It stops being the right
