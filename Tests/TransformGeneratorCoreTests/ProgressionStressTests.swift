@@ -90,7 +90,10 @@ final class ProgressionStressTests: XCTestCase {
 
     private let iterations = 4000
 
-    /// 1. With a prescription, the order the rows were entered in never changes the verdict.
+    /// 1. With a prescription, the order the rows were entered in never changes whether load is
+    /// added. Hold vs add-reps may: a lighter row before the top load is a ramp and is not
+    /// judged against the rep floor, one after it is a back-off and is (`judgedSets`; judging
+    /// ramps typed into work rows held and dropped loads every real set had beaten).
     func testWithAPrescriptionRowOrderNeverChangesTheVerdict() {
         var rng = SeededGenerator(state: 1)
         for i in 0..<iterations {
@@ -99,7 +102,8 @@ final class ProgressionStressTests: XCTestCase {
                   let original = verdict(session) else { continue }
             session.rows.shuffle(using: &rng)
             let shuffled = verdict(session)
-            XCTAssertEqual(shuffled?.kind, original.kind, "iteration \(i): \(session.rows) presc \(prescribed)")
+            XCTAssertEqual(shuffled?.kind == .addLoad, original.kind == .addLoad,
+                           "iteration \(i): \(session.rows) presc \(prescribed)")
         }
     }
 

@@ -45,6 +45,13 @@ struct WorkoutProgressionDecision: Equatable {
     /// majority is taken of this, and the card's "N of M sets" uses it as M. 0 on the
     /// summary-only path, whose copy never cites a count.
     var setSlotCount: Int = 0
+    /// Sets checked against the rep floor (`WorkoutProgressionEngine.judgedSets`): every
+    /// working-load set plus any lighter sets that filled the prescription. `belowFloorSetCount`
+    /// counts among these. 0 on the summary-only path.
+    var judgedSetCount: Int = 0
+    /// Fewest reps among the judged sets; may come from a lighter set. `minimumWorkingReps` stays
+    /// the working-load sets' own minimum, which is what a "180 lb x N" line reports.
+    var lowestJudgedReps: Int? = nil
     let usedPerSetEvidence: Bool
     let effortSignal: WorkoutExerciseEffortSignal
 }
@@ -175,24 +182,18 @@ enum WorkoutProgressionEngine {
             let reps = analysis.workingSets.map(\.reps)
             let minimumReps = reps.min()
             let ceilingCount = reps.filter { $0 >= repRange.high }.count
-            let belowFloorCount = reps.filter { $0 < repRange.low }.count
             let workingCount = reps.count
             // Load goes up when most of the PRESCRIBED sets reached the ceiling at the working
-            // load. Counting against the prescription, not against what was logged, means a
-            // lone heavy set with lighter ones cannot earn load whatever order the rows were
-            // entered in, and an extra lighter set after the prescription was finished (a
-            // burnout) does not count against it. Without a recorded prescription a back-off
-            // set stands in as a set not done at the working load; lighter sets numbered
-            // BEFORE the top load are then read as a ramp, so that legacy case still depends
-            // on entry order (BackOffSetProgressionTests). Warm-ups are stored apart from working sets
-            // (`ExercisePerformanceLog.warmupSetsJSON`), so a logged row is presumptively a
-            // prescribed set.
-            let slots: Int
-            if let prescribedSets, prescribedSets > 0 {
-                slots = prescribedSets
-            } else {
-                slots = workingCount + analysis.backOffSets.count
-            }
+            // load. Counting against the prescription, not against what was logged, means a lone
+            // heavy set with lighter ones cannot earn load whatever order the rows were entered
+            // in, and an extra lighter set after the prescription was finished (a burnout) does
+            // not count against it. Without a recorded prescription, back-off sets stand in; a
+            // lighter set numbered BEFORE the top load is then read as a ramp, so that legacy
+            // case still depends on entry order (BackOffSetProgressionTests).
+            let judged = judgedSets(analysis, prescribedSets: prescribedSets)
+            let slots = judged.slots
+            let lowestJudgedReps = judged.reps.min()
+            let belowFloorCount = judged.reps.filter { $0 < repRange.low }.count
             let majority = max(1, Int(ceil(Double(slots) * 0.67)))
 
             // And every judged set must have been done AT the working load. A set the lifter
@@ -201,7 +202,7 @@ enum WorkoutProgressionEngine {
             // 175 x 4 earned "Try 185" while 180 x 15 x 3 then 180 x 10 held
             // (BackOffSetProgressionTests, ProgressionStressTests property 7).
             let repKind: ClaudeService.ProgressionVerdictKind
-            if let minimumReps, minimumReps < repRange.low {
+            if let lowestJudgedReps, lowestJudgedReps < repRange.low {
                 repKind = .holdBelowRange
             } else {
                 repKind = ceilingCount >= majority && workingCount >= slots ? .addLoad : .addRepsInRange
@@ -234,6 +235,8 @@ enum WorkoutProgressionEngine {
                 belowFloorSetCount: belowFloorCount,
                 belowFloorStreak: belowFloorStreak,
                 setSlotCount: slots,
+                judgedSetCount: judged.reps.count,
+                lowestJudgedReps: lowestJudgedReps,
                 usedPerSetEvidence: true,
                 effortSignal: effortSignal
             )
@@ -347,6 +350,34 @@ enum WorkoutProgressionEngine {
         weight <= bodyweightEquivalentThresholdLbs
     }
 
+    /// The sets a session is judged on against the rep floor, and the set count it is judged
+    /// against.
+    ///
+    /// Slots are the prescribed set count when recorded, else working-load plus back-off sets.
+    /// Every working-load set is judged. When fewer working-load sets than slots were logged, the
+    /// back-off sets that filled the gap are judged too, in set order: a set the lifter dropped
+    /// the weight for still has to reach the floor (180 x 15 then 175 x 8, 175 x 6, 170 x 5 is a
+    /// miss, not "inside the target"; BackOffSetProgressionTests).
+    ///
+    /// Back-offs only, never `.warmup` rows: a ramp typed into the work rows before the top load
+    /// (100 x 10, 150 x 8, then 180 x 15 x 3 against 5 sets) is not a failed set, and judging it
+    /// held, then dropped, a load every real set had beaten (stress review 2026-12-13). The
+    /// price is that hold-vs-add-reps can depend on row order; the add-load decision cannot,
+    /// because it requires every slot at the working load (ProgressionStressTests property 1).
+    /// Back-offs beyond the slots, such as a burnout after the prescription, are not judged.
+    static func judgedSets(_ analysis: WorkingSetAnalysis, prescribedSets: Int?) -> (reps: [Int], slots: Int) {
+        let working = analysis.workingSets.map(\.reps)
+        let slots: Int
+        if let prescribedSets, prescribedSets > 0 {
+            slots = prescribedSets
+        } else {
+            slots = working.count + analysis.backOffSets.count
+        }
+        let fill = max(0, slots - working.count)
+        let filling = analysis.backOffSets.sorted { $0.setNumber < $1.setNumber }.prefix(fill).map(\.reps)
+        return (working + filling, slots)
+    }
+
     /// How many of the most recent consecutive sessions at THIS load finished under the
     /// rep floor. Counting stops at the first session that broke the pattern.
     ///
@@ -376,7 +407,13 @@ enum WorkoutProgressionEngine {
             guard let weight = analysis.workingWeight, !analysis.workingSets.isEmpty else { break }
             // Same tolerance the analyzer uses to call two logged loads "the same weight".
             guard abs(weight - workingWeight) <= max(0.5, workingWeight * 0.02) else { break }
-            guard let lowest = analysis.workingSets.map(\.reps).min(), lowest < repFloor else { break }
+            // Back-offs that filled a RECORDED prescription and fell under the floor count toward
+            // a stall. A session with no recorded set count judges working-load sets only here,
+            // so a light burnout in an old log cannot add up to "drop the load".
+            let judgedReps = snapshot.prescribedSets > 0
+                ? judgedSets(analysis, prescribedSets: snapshot.prescribedSets).reps
+                : analysis.workingSets.map(\.reps)
+            guard let lowest = judgedReps.min(), lowest < repFloor else { break }
             streak += 1
         }
         return streak

@@ -3629,11 +3629,12 @@ struct ProgressionSuggestion {
                 color: TFColor.success
             )
         case .holdBelowRange:
-            let reps = decision.minimumWorkingReps ?? repRange.low
+            let reps = decision.lowestJudgedReps ?? decision.minimumWorkingReps ?? repRange.low
+            let judgedTotal = decision.judgedSetCount > 0 ? decision.judgedSetCount : decision.workingSetCount
             return ProgressionSuggestion(
                 icon: "arrow.down.circle.fill",
                 text: decision.usedPerSetEvidence
-                    ? "\(holdLabel) — \(belowFloorPhrase(missed: decision.belowFloorSetCount, of: decision.workingSetCount, floor: repRange.low)) (lowest \(reps)); get every set to \(repRange.low) first"
+                    ? "\(holdLabel) — \(belowFloorPhrase(missed: decision.belowFloorSetCount, of: judgedTotal, floor: repRange.low)) (lowest \(reps)); get every set to \(repRange.low) first"
                     : "Stay \(atLoad), focus on form and full ROM",
                 color: TFColor.warning
             )
@@ -3660,9 +3661,12 @@ struct ProgressionSuggestion {
                 )
             }
             let easierText = formatWeight(easier)
+            // The misses may have been on sets the lifter had already lightened (`judgedSets`),
+            // in either session, so the sentence names the sessions' working load, not the load
+            // each missed set was done at; "180 lb fell under 12" was false when 180 got 15.
             return ProgressionSuggestion(
                 icon: "arrow.down.circle.fill",
-                text: "Drop to \(easierText) lb — \(weightText) lb fell under \(repRange.low) reps \(decision.belowFloorStreak) sessions in a row",
+                text: "Drop to \(easierText) lb — \(decision.belowFloorStreak) sessions in a row at \(weightText) lb had sets under \(repRange.low) reps",
                 color: TFColor.warning
             )
         case .holdForRecovery:

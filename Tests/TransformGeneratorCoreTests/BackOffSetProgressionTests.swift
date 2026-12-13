@@ -54,7 +54,9 @@ final class BackOffSetProgressionTests: XCTestCase {
               prescribedSets: 4, expectedKind: .addRepsInRange, expectedWarmups: []),
         Shape(name: "three full sets, then the last set dropped and collapsed",
               sets: [(180, 15), (180, 15), (180, 15), (175, 4)], range: RepRange(low: 12, high: 15),
-              prescribedSets: 4, expectedKind: .addRepsInRange, expectedWarmups: []),
+              // Hold, the same answer 180 x 4 as the fourth set gets: the back-off filled the
+              // prescription and fell under the floor (`judgedSets`).
+              prescribedSets: 4, expectedKind: .holdBelowRange, expectedWarmups: []),
         Shape(name: "one set at the working load short of the top, the rest full",
               sets: [(180, 15), (180, 15), (180, 15), (180, 13)], range: RepRange(low: 12, high: 15),
               prescribedSets: 4, expectedKind: .addLoad, expectedWarmups: []),
@@ -82,6 +84,12 @@ final class BackOffSetProgressionTests: XCTestCase {
         Shape(name: "prescription done at the top load, then a burnout under the floor",
               sets: [(180, 15), (180, 15), (100, 6)], range: RepRange(low: 12, high: 15),
               prescribedSets: 2, expectedKind: .addLoad, expectedWarmups: []),
+        Shape(name: "ramp typed into the work rows, then three full sets, 5 prescribed",
+              sets: [(100, 10), (150, 8), (180, 15), (180, 15), (180, 15)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 5, expectedKind: .addRepsInRange, expectedWarmups: [1, 2]),
+        Shape(name: "the back-off that filled the prescription missed; a later burnout did not",
+              sets: [(180, 15), (180, 15), (180, 15), (175, 8), (120, 20)], range: RepRange(low: 12, high: 15),
+              prescribedSets: 4, expectedKind: .holdBelowRange, expectedWarmups: []),
         Shape(name: "straight sets, every one at the ceiling",
               sets: [(180, 15), (180, 15), (180, 15), (180, 15)], range: RepRange(low: 12, high: 15),
               prescribedSets: 4, expectedKind: .addLoad, expectedWarmups: []),
@@ -154,6 +162,24 @@ final class BackOffSetProgressionTests: XCTestCase {
         }
         XCTAssertEqual(WorkoutProgressionEngine.belowFloorStreak(
             for: "machine leg extension", from: history, workingWeight: 180, repFloor: 12), 2)
+    }
+
+    /// An old log with no recorded set count: a light burnout under the floor holds that one
+    /// session, but two of them never add up to "drop the load".
+    func testBurnoutsInUnrecordedSessionsAreNotAStall() {
+        let rows: [(Double, Int)] = [(180, 15), (180, 15), (100, 8)]
+        let burnout: [SetLogEntry] = rows.enumerated().map {
+            SetLogEntry(setNumber: $0.offset + 1, weightLbs: $0.element.0, repsCompleted: $0.element.1)
+        }
+        let history = [0, 7].map { daysAgo in
+            WorkoutPerformanceLogSnapshot(
+                canonicalExerciseKey: "machine leg extension",
+                loggedAt: Date(timeIntervalSince1970: 1_000_000 - Double(daysAgo) * 86_400),
+                setLogs: burnout
+            )
+        }
+        XCTAssertEqual(WorkoutProgressionEngine.belowFloorStreak(
+            for: "machine leg extension", from: history, workingWeight: 180, repFloor: 12), 0)
     }
 
     /// The card's "hit 15 on N more sets" and "N of M sets" read these two counts.
