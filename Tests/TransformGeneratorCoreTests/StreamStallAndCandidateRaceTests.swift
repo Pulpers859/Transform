@@ -121,7 +121,7 @@ final class StreamStallAndCandidateRaceTests: XCTestCase {
     /// A week that came back is not held hostage by a stuck sibling.
     func testAStuckSiblingDoesNotHoldAFinishedWeek() async {
         let began = Date()
-        let results = await CandidateRace.run(count: 2, graceAfterFirstSuccess: .milliseconds(300)) { i in
+        let results: [(Int, Result<Week, Error>)] = await CandidateRace.run(count: 2, graceAfterFirstSuccess: .milliseconds(300)) { i in
             if i == 1 { return .success(Week(id: 1)) }
             try? await Task.sleep(for: .seconds(20))
             return .success(Week(id: 2))
@@ -134,7 +134,7 @@ final class StreamStallAndCandidateRaceTests: XCTestCase {
 
     /// Both back inside the grace: both are kept, so the better one can still be chosen.
     func testSiblingsInsideTheGraceAreBothKept() async {
-        let results = await CandidateRace.run(count: 2, graceAfterFirstSuccess: .seconds(5)) { i in
+        let results: [(Int, Result<Week, Error>)] = await CandidateRace.run(count: 2, graceAfterFirstSuccess: .seconds(5)) { i in
             if i == 2 { try? await Task.sleep(for: .milliseconds(200)) }
             return .success(Week(id: i))
         }
@@ -143,7 +143,7 @@ final class StreamStallAndCandidateRaceTests: XCTestCase {
 
     /// A failure does not start the clock: the other candidate may still bring the week.
     func testAFailureDoesNotCutOffTheOtherCandidate() async {
-        let results = await CandidateRace.run(count: 2, graceAfterFirstSuccess: .milliseconds(100)) { i in
+        let results: [(Int, Result<Week, Error>)] = await CandidateRace.run(count: 2, graceAfterFirstSuccess: .milliseconds(100)) { i in
             if i == 1 { return .failure(URLError(.networkConnectionLost)) }
             try? await Task.sleep(for: .milliseconds(600))
             return .success(Week(id: 2))
