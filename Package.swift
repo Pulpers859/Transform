@@ -51,6 +51,10 @@ let package = Package(
                 // by scripted timelines instead of a real stall.
                 "AnthropicStreamStallWatch.swift",
                 "CandidateRace.swift",
+                // Background generation (BGContinuedProcessingTask, iOS 26). The BackgroundTasks
+                // calls are iOS-only and compiled out here; the identifier and progress rules are
+                // pure and pinned by ContinuedProcessingPlanTests.
+                "ContinuedProcessingClaim.swift",
                 "AnthropicAPIKeyStore.swift",
                 "Config.swift",
                 "WorkoutGoalPolicy.swift",

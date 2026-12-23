@@ -67,12 +67,16 @@ struct AnthropicStreamAssembler {
     /// `event:` lines are deliberately ignored: every `data:` payload carries its own `type`
     /// field, so dispatching on the payload needs one source of truth instead of two that can
     /// disagree. Blank lines are event separators and carry nothing.
-    mutating func consume(line: String) throws {
-        guard line.hasPrefix("data:") else { return }
+    ///
+    /// Returns the event's `type`, or nil for a line that carried no event, so the client's
+    /// `StreamStallWatch` can tell pings from progress without parsing the line twice.
+    @discardableResult
+    mutating func consume(line: String) throws -> String? {
+        guard line.hasPrefix("data:") else { return nil }
 
         let payload = String(line.dropFirst("data:".count))
             .trimmingCharacters(in: .whitespaces)
-        guard !payload.isEmpty, payload != "[DONE]" else { return }
+        guard !payload.isEmpty, payload != "[DONE]" else { return nil }
 
         guard let data = payload.data(using: .utf8),
               let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -82,6 +86,7 @@ struct AnthropicStreamAssembler {
 
         eventCount += 1
         try apply(type: type, event: event)
+        return type
     }
 
     private mutating func apply(type: String, event: [String: Any]) throws {

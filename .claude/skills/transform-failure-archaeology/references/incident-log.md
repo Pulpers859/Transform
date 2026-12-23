@@ -118,6 +118,37 @@ Format per incident: symptom → root cause → fix → doctrine ("do not re-fig
   foreground. Read the Network Log's `category` and `lifecycle_changed` before theorising about
   "network drops".
 
+## INC-11: Week generation hung 10+ minutes on pings (red `71c527e`, 2026-12-23)
+
+- **Symptom**: "Generating Week 3..." sat 9+ minutes with nothing appearing (owner screenshot,
+  1:43 local, still generating).
+- **Evidence** (owner's Network Log, pasted 2026-12-23): both candidates started 18:33:55 and
+  18:34:00 (`lifecycle_start=active`, `timeout_s=180`); both failed at 18:44:40, attempt 1,
+  `category=app_lifecycle_interruption`, `error=The network connection was lost`,
+  `duration_ms` 640608 / 644683, `lifecycle_end=inactive`. The 22 logged successes took 77-119 s.
+  The 180 s per-request timeout never fired in 640 s, so bytes kept arriving at least every 180 s.
+  The log cannot say whether those were pings only or slow content, and cannot say whether the app
+  stayed on screen: `AppLifecycleMonitor` sets `.inactive` on BOTH leaving and returning and keeps
+  only the latest transition time.
+- **Cause (partly reasoned)**: the per-request timeout is an inactivity timer and Anthropic's
+  `ping` events reset it, so only URLSession's 900 s resource cap could end a stream that pinged
+  without content; and `generateNextWeek` waited for every candidate, so one stuck request held
+  a finished sibling (not the deciding factor here: both were stuck).
+- **Fix**: `StreamStallWatch` ends an attempt that has no non-ping event 120 s after the headers,
+  or runs 300 s in total (`stream_stall`, not retried). A "no content for 60 s" rule in the first
+  draft would have ended EVERY normal generation: the week is one tool parameter and the API
+  buffers parameter values unless `eager_input_streaming` is set, so a healthy stream is pings,
+  then a burst (review finding, Anthropic fine-grained tool streaming docs). `CandidateRace` stops
+  waiting 60 s after the first candidate succeeds. The Network Log gains a `headers` line and, on
+  failure, `server_request_id`, ping and progress counts and `lifecycle_transitions`.
+  `ContinuedProcessingClaim` (BGContinuedProcessingTask, iOS 26) asks iOS to keep a user-started
+  generation running after a lock or app switch; whether iOS grants it on a Signulous re-signed
+  build is unverified (Network Log `[ContinuedProcessing]` lines answer it). Force-quit still ends
+  it, per Apple. Tests: StreamStallAndCandidateRaceTests, ContinuedProcessingPlanTests.
+- **Doctrine**: an inactivity timeout is not a progress timeout on a stream with keep-alives, and
+  a buffered tool parameter is not progress either: bound a paid call by its start and its total,
+  never by gaps, until a real event timeline has been measured. Log enough mid-call to place a hang.
+
 ## Candidate entries (unverified details — confirm before citing)
 
 - Uniform prescription cleanup in sanitization and prompt-caching/model-ID changes in the Anthropic request path are mentioned in `transform-generator-audit` references as recent-change risks, but no incident narrative is recorded for them.

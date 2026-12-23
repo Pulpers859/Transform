@@ -4,8 +4,9 @@ import XCTest
 /// Pins how long a week generation can hang (INC-11, 2026-12-23).
 ///
 /// Both week-3 requests logged `start` and nothing else for 640 s and 645 s. The per-request
-/// timeout is an inactivity timer, and pings are bytes, so it never fired; only URLSession's
-/// 900 s resource cap would have ended it. The owner's 22 logged successes took 77-119 s, and
+/// timeout is an inactivity timer and pings are bytes, so a stream that pings without finishing
+/// never trips it; only URLSession's 900 s resource cap would. Whether 12-23 was that, or an app
+/// suspended while away, the log cannot say (see `StreamStallWatch`). The owner's 22 logged successes took 77-119 s, and
 /// paired candidates finished at most 9 s apart (computed from his Network Log, 2026-12-23).
 @MainActor
 final class StreamStallAndCandidateRaceTests: XCTestCase {
@@ -37,29 +38,36 @@ final class StreamStallAndCandidateRaceTests: XCTestCase {
         XCTAssertLessThanOrEqual(hit.at, StreamStallWatch.Limits.standard.firstProgress + 15)
     }
 
-    /// Content started, then stopped while pings carried on.
-    func testProgressThatStopsIsCaught() throws {
-        var events: [(Double, String?)] = [(1, "message_start"), (2, "content_block_start")]
-        events += stride(from: 3.0, through: 30, by: 0.5).map { ($0, "content_block_delta") }
-        events += pings(from: 40, to: 640)
-        let hit = try XCTUnwrap(firstStall(events))
-        XCTAssertEqual(hit.stall, .progressStopped)
-        XCTAssertLessThanOrEqual(hit.at, 30 + StreamStallWatch.Limits.standard.progressGap + 15)
+    /// The shape of a HEALTHY generation with buffered tool input: the API "buffers and validates
+    /// each parameter value before streaming it back" (fine-grained tool streaming docs), and the
+    /// whole week is the one `days` parameter. So: start events, the short `weekSummary`, then
+    /// only pings until the week is done, then a burst. The first draft of the watch ended this
+    /// at 65-75 s (review finding, 2026-12-23); the slowest logged success took 119 s.
+    private func bufferedGeneration(endingAt end: Double, pingEvery: Double = 5) -> [(Double, String?)] {
+        var events: [(Double, String?)] = [(0.5, nil), (1, "message_start"), (1.2, "content_block_start")]
+        events += stride(from: 1.5, through: 4, by: 0.25).map { ($0, "content_block_delta") }
+        events += stride(from: 5, through: end - 1, by: pingEvery).map { ($0, "ping") }
+        events += stride(from: end - 0.9, through: end - 0.2, by: 0.05).map { ($0, "content_block_delta") }
+        events += [(end - 0.1, "content_block_stop"), (end - 0.05, "message_delta"), (end, "message_stop")]
+        return events
     }
 
-    /// A normal generation, as slow as the slowest logged one (119 s), never stalls.
     func testTheSlowestLoggedGenerationIsNotAStall() {
-        var events: [(Double, String?)] = [(0.5, nil), (2, "message_start"), (3, "content_block_start")]
-        events += stride(from: 4.0, through: 118, by: 0.25).map { ($0, "content_block_delta") }
-        events += [(118.5, "content_block_stop"), (118.6, "message_delta"), (118.7, "message_stop")]
-        XCTAssertNil(firstStall(events))
+        XCTAssertNil(firstStall(bufferedGeneration(endingAt: 119)))
+        XCTAssertNil(firstStall(bufferedGeneration(endingAt: 119, pingEvery: 15)))
     }
 
-    /// A slow server that pauses before content (queueing) but starts inside the limit is fine.
+    /// A full 8192-token answer at the slowest logged output rate (53.9 tokens/s) takes 152 s.
+    func testAFullLengthAnswerAtTheSlowestLoggedRateIsNotAStall() {
+        XCTAssertNil(firstStall(bufferedGeneration(endingAt: 8192 / 53.9 + 5)))
+    }
+
+    /// A slow server that pauses before starting (queueing) but starts inside the limit is fine.
     func testALateStartInsideTheLimitIsNotAStall() {
         var events = pings(from: 0, to: 105)
         events += [(110, "message_start")]
-        events += stride(from: 111.0, through: 220, by: 0.5).map { ($0, "content_block_delta") }
+        events += stride(from: 115.0, through: 230, by: 5).map { ($0, "ping") }
+        events += [(231, "content_block_delta"), (232, "message_stop")]
         XCTAssertNil(firstStall(events))
     }
 

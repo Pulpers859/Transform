@@ -288,33 +288,28 @@ extension ClaudeService {
         try Task.checkCancellation()
         WorkoutGenerationDiagnostics.markStage("requesting week 1 parallel candidates from AI")
 
-        let candidateResults = await withTaskGroup(of: (Int, Result<WorkoutProgramResponse, Error>).self) { group in
-            for i in 1...parallelCandidates {
-                group.addTask { [requestBody, config, requestContext] in
-                    do {
-                        // Let candidate 1 write the prompt cache before the rest read it.
-                        if i > 1 {
-                            try? await Task.sleep(for: self.candidateCacheStagger)
-                        }
-                        let jsonString = try await AnthropicClient.shared.sendStructuredRequest(
-                            body: requestBody,
-                            toolName: self.programToolName,
-                            timeout: config.timeout,
-                            context: requestContext
-                        )
-                        let decoded = try self.decodeJSONPayload(WorkoutProgramResponse.self, from: jsonString)
-                        let cleaned = try await self.sanitizeProgramResponse(decoded, injuryRiskFocus: blueprint.injuryRiskFocus)
-                        return (i, .success(cleaned))
-                    } catch {
-                        return (i, .failure(error))
-                    }
+        // Stops waiting on a stuck candidate once another has come back (CandidateRace, INC-11).
+        // @MainActor, as the task-group closure it replaces inherited: it reads this service.
+        let candidateResults: [(Int, Result<WorkoutProgramResponse, Error>)] = await CandidateRace.run(
+            count: parallelCandidates
+        ) { @MainActor [requestBody, config, requestContext] i in
+            do {
+                // Let candidate 1 write the prompt cache before the rest read it.
+                if i > 1 {
+                    try? await Task.sleep(for: self.candidateCacheStagger)
                 }
+                let jsonString = try await AnthropicClient.shared.sendStructuredRequest(
+                    body: requestBody,
+                    toolName: self.programToolName,
+                    timeout: config.timeout,
+                    context: requestContext
+                )
+                let decoded = try self.decodeJSONPayload(WorkoutProgramResponse.self, from: jsonString)
+                let cleaned = try await self.sanitizeProgramResponse(decoded, injuryRiskFocus: blueprint.injuryRiskFocus)
+                return .success(cleaned)
+            } catch {
+                return .failure(error)
             }
-            var results: [(Int, Result<WorkoutProgramResponse, Error>)] = []
-            for await result in group {
-                results.append(result)
-            }
-            return results.sorted { $0.0 < $1.0 }
         }
 
         try Task.checkCancellation()
@@ -628,33 +623,28 @@ extension ClaudeService {
         try Task.checkCancellation()
         WorkoutGenerationDiagnostics.markStage("requesting week \(weekNumber) parallel candidates from AI")
 
-        let candidateResults = await withTaskGroup(of: (Int, Result<WorkoutWeekResponse, Error>).self) { group in
-            for i in 1...parallelCandidates {
-                group.addTask { [requestBody, config, requestContext] in
-                    do {
-                        // Let candidate 1 write the prompt cache before the rest read it.
-                        if i > 1 {
-                            try? await Task.sleep(for: self.candidateCacheStagger)
-                        }
-                        let jsonString = try await AnthropicClient.shared.sendStructuredRequest(
-                            body: requestBody,
-                            toolName: self.weekToolName,
-                            timeout: config.timeout,
-                            context: requestContext
-                        )
-                        let decoded = try self.decodeJSONPayload(WorkoutWeekResponse.self, from: jsonString)
-                        let cleaned = try await self.sanitizeWeekResponse(decoded, injuryRiskFocus: blueprint.injuryRiskFocus)
-                        return (i, .success(cleaned))
-                    } catch {
-                        return (i, .failure(error))
-                    }
+        // Stops waiting on a stuck candidate once another has come back (CandidateRace, INC-11).
+        // @MainActor, as the task-group closure it replaces inherited: it reads this service.
+        let candidateResults: [(Int, Result<WorkoutWeekResponse, Error>)] = await CandidateRace.run(
+            count: parallelCandidates
+        ) { @MainActor [requestBody, config, requestContext] i in
+            do {
+                // Let candidate 1 write the prompt cache before the rest read it.
+                if i > 1 {
+                    try? await Task.sleep(for: self.candidateCacheStagger)
                 }
+                let jsonString = try await AnthropicClient.shared.sendStructuredRequest(
+                    body: requestBody,
+                    toolName: self.weekToolName,
+                    timeout: config.timeout,
+                    context: requestContext
+                )
+                let decoded = try self.decodeJSONPayload(WorkoutWeekResponse.self, from: jsonString)
+                let cleaned = try await self.sanitizeWeekResponse(decoded, injuryRiskFocus: blueprint.injuryRiskFocus)
+                return .success(cleaned)
+            } catch {
+                return .failure(error)
             }
-            var results: [(Int, Result<WorkoutWeekResponse, Error>)] = []
-            for await result in group {
-                results.append(result)
-            }
-            return results.sorted { $0.0 < $1.0 }
         }
 
         try Task.checkCancellation()

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	Keys Xcode's generated Info.plist cannot express (an array). Merged with the generated keys
+	because the target keeps GENERATE_INFOPLIST_FILE = YES. Lives OUTSIDE the synchronized
+	Transform/ folder so it is not also copied in as a resource.
+
+	BGTaskSchedulerPermittedIdentifiers: lets ContinuedProcessingClaim register one fresh
+	BGContinuedProcessingTask per generation (INC-11). The wildcard form is what allows a new
+	identifier each time; registering the same one twice terminates the app.
+	-->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).generation.*</string>
+	</array>
+</dict>
+</plist>

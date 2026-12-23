@@ -303,7 +303,7 @@ struct WorkoutView: View {
                     // A call cut off by the phone locking can still be billed, and the retry
                     // pays again. `BackgroundWorkGrace` keeps the screen on for the call and covers
                     // only a few seconds away from the app.
-                    Text("The screen stays on until this finishes. Leaving Transform or locking the phone can stop it, and trying again costs another AI call.")
+                    Text("If you lock your phone or switch apps, iPhone should keep this going and show it on the Lock Screen. Swiping Transform closed stops it.")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -727,9 +727,12 @@ struct WorkoutView: View {
         activeGeneration = .firstWeek
         generationTask?.cancel()
         generationTask = Task {
-            let grace = BackgroundWorkGrace(name: "Week 1 generation")
+            let grace = BackgroundWorkGrace(name: "Week 1 generation", backgroundTitle: "Building your program") {
+                generationTask?.cancel()
+            }
             defer { grace.end() }
             await generateFirstWeek(from: result, sourceAnalysisDate: sourceAnalysisDate)
+            if grace.wasStoppedBySystem { reportBackgroundStop(building: "your program") }
         }
     }
 
@@ -740,9 +743,13 @@ struct WorkoutView: View {
         activeGeneration = .nextWeek
         generationTask?.cancel()
         generationTask = Task {
-            let grace = BackgroundWorkGrace(name: "Next week generation")
+            let weekText = "week \(program.currentWeek + 1)"
+            let grace = BackgroundWorkGrace(name: "Next week generation", backgroundTitle: "Building next week's workouts") {
+                generationTask?.cancel()
+            }
             defer { grace.end() }
             await generateNextWeek(for: program)
+            if grace.wasStoppedBySystem { reportBackgroundStop(building: weekText) }
         }
     }
 
@@ -753,10 +760,23 @@ struct WorkoutView: View {
         activeGeneration = .regenerate
         generationTask?.cancel()
         generationTask = Task {
-            let grace = BackgroundWorkGrace(name: "Program regeneration")
+            let grace = BackgroundWorkGrace(name: "Program regeneration", backgroundTitle: "Rebuilding your program") {
+                generationTask?.cancel()
+            }
             defer { grace.end() }
             await regenerateProgram(from: result, sourceAnalysisDate: sourceAnalysisDate)
+            if grace.wasStoppedBySystem { reportBackgroundStop(building: "your new program") }
         }
+    }
+
+    /// iOS ended a generation it was running in the background (resource pressure, or the owner
+    /// cancelled it from the Lock Screen). The generation itself ends in a silent cancellation,
+    /// so this is the only thing that tells him.
+    @MainActor
+    func reportBackgroundStop(building what: String) {
+        errorMessage = "iPhone stopped building \(what) while Transform was in the background. Nothing was changed. Open Transform and try again; each try is a new AI call."
+        showError = true
+        TFHaptics.error()
     }
 
     @MainActor

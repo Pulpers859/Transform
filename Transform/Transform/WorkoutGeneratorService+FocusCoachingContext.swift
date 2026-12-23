@@ -807,7 +807,8 @@ extension ClaudeService {
     /// Any URLError counts, not only the transient ones: a non-transient one (e.g. a bad server
     /// response) used to reach the owner as Foundation's raw "NSURLErrorDomain" text.
     func terminalGenerationError(while action: String, underlying error: Error) -> Error {
-        if error is URLError || error.isTransientNetworkFailure || error.isStructuredResponseEnvelopeFailure {
+        if error is URLError || error is AnthropicStreamStall
+            || error.isTransientNetworkFailure || error.isStructuredResponseEnvelopeFailure {
             return networkFailureError(while: action, underlying: error)
         }
 
@@ -841,6 +842,10 @@ extension ClaudeService {
 
         if error.isStructuredResponseEnvelopeFailure {
             return "The AI's answer came back incomplete while \(action)."
+        }
+
+        if error is AnthropicStreamStall {
+            return "The AI stopped responding while \(action), so Transform stopped waiting instead of hanging."
         }
 
         return "The AI request didn't finish while \(action)."

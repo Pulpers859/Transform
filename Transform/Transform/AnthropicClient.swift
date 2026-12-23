@@ -315,6 +315,11 @@ final class AnthropicClient {
             // say which attempt the lock actually hit, and the retry rule below could not tell
             // a drop caused by leaving the app from one that happened on screen.
             let lifecycleAtStart = AppLifecycleMonitor.shared.snapshot()
+            // Per attempt, and outside the `do`, so the failure line can say what the stream
+            // delivered before it ended: pings only, or content that stopped (INC-11).
+            let attemptStartedAt = Date()
+            var stallWatch = StreamStallWatch(startedAt: attemptStartedAt)
+            var attemptServerRequestID: String?
             do {
                 var request = URLRequest(url: url)
                 request.httpMethod = "POST"
@@ -331,6 +336,23 @@ final class AnthropicClient {
                 guard let httpResponse = response as? HTTPURLResponse else {
                     throw ClaudeError.apiError("Invalid response")
                 }
+                attemptServerRequestID = serverRequestID(from: httpResponse)
+                // The stall clock starts when Anthropic answers, not when the attempt began: with
+                // `waitsForConnectivity` a request can wait for signal first, and that wait must
+                // not count against a healthy answer that is then billed (review finding).
+                stallWatch = StreamStallWatch(startedAt: Date())
+                // When the response headers arrived. Without it a hang cannot be placed before
+                // or after Anthropic answered (INC-11 logged only `start` for 640 s).
+                logRequest(
+                    requestID: requestID,
+                    event: "headers",
+                    details: [
+                        "attempt": "\(attempt)",
+                        "status": "\(httpResponse.statusCode)",
+                        "headers_ms": "\(Int(Date().timeIntervalSince(attemptStartedAt) * 1000))",
+                        "server_request_id": attemptServerRequestID ?? "n/a"
+                    ]
+                )
 
                 // Reassembled into exactly the envelope a non-streaming call would have produced,
                 // so `sendRequest` and `sendStructuredRequest` are untouched by this change. A
@@ -341,7 +363,15 @@ final class AnthropicClient {
                     do {
                         for try await line in byteStream.lines {
                             try Task.checkCancellation()
-                            try assembler.consume(line: line)
+                            let eventType = try assembler.consume(line: line)
+                            let now = Date()
+                            stallWatch.observe(eventType: eventType, at: now)
+                            if let stall = stallWatch.stall(at: now) {
+                                throw AnthropicStreamStall(
+                                    stall: stall,
+                                    elapsedSeconds: Int(now.timeIntervalSince(stallWatch.startedAt))
+                                )
+                            }
                         }
                         data = try assembler.finish()
                     } catch let streamError as AnthropicStreamAssembler.StreamError {
@@ -480,7 +510,19 @@ final class AnthropicClient {
                         "waited_for_connectivity": "\(waitedForConnectivity)",
                         "lifecycle_end": lifecycleAtEnd.phase.rawValue,
                         "lifecycle_changed": "\(lifecycleAtEnd.generation != lifecycleAtStart.generation)",
-                        "transition_age_ms": "\(max(0, Int(lifecycleAtEnd.lastTransitionAt.timeIntervalSince(startedAt) * 1000)))"
+                        // How many app state changes happened during this attempt. One means it
+                        // ended as the app left the screen; three or more (leave, background,
+                        // return) means it died while away and was found dead on return. The
+                        // single `lifecycle_end` could not tell those apart (INC-11).
+                        "lifecycle_transitions": "\(lifecycleAtEnd.generation - lifecycleAtStart.generation)",
+                        "transition_age_ms": "\(max(0, Int(lifecycleAtEnd.lastTransitionAt.timeIntervalSince(startedAt) * 1000)))",
+                        "server_request_id": attemptServerRequestID ?? "n/a",
+                        "pings": "\(stallWatch.pingCount)",
+                        "progress_events": "\(stallWatch.progressEventCount)",
+                        "first_progress_ms": stallWatch.firstProgressAt
+                            .map { "\(Int($0.timeIntervalSince(attemptStartedAt) * 1000))" } ?? "none",
+                        "last_progress_ago_ms": stallWatch.lastProgressAt
+                            .map { "\(Int(Date().timeIntervalSince($0) * 1000))" } ?? "none"
                     ]
                 )
                 throw error
@@ -562,6 +604,10 @@ final class AnthropicClient {
         lifecycleAtEnd: AppLifecycleSnapshot,
         didWaitForConnectivity: Bool = false
     ) -> String {
+        // First: the client ended this itself, whatever the app was doing at the time.
+        if error is AnthropicStreamStall {
+            return "stream_stall"
+        }
         let lifecycleChanged = lifecycleAtEnd.generation != lifecycleAtStart.generation
         if lifecycleChanged && lifecycleAtEnd.phase != .active {
             return "app_lifecycle_interruption"
