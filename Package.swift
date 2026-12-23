@@ -46,6 +46,11 @@ let package = Package(
                 // envelope, a generation the owner paid for is lost. That is only provable by
                 // running scripted transcripts through it.
                 "AnthropicStreamAssembler.swift",
+                // When a stream that only sends pings has stopped making progress (INC-11), and
+                // how long the parallel candidates are waited for. Pure, so the rules are pinned
+                // by scripted timelines instead of a real stall.
+                "AnthropicStreamStallWatch.swift",
+                "CandidateRace.swift",
                 "AnthropicAPIKeyStore.swift",
                 "Config.swift",
                 "WorkoutGoalPolicy.swift",

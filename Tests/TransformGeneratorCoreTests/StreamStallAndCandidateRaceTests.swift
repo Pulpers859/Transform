@@ -1,0 +1,145 @@
+import XCTest
+@testable import Transform
+
+/// Pins how long a week generation can hang (INC-11, 2026-12-23).
+///
+/// Both week-3 requests logged `start` and nothing else for 640 s and 645 s. The per-request
+/// timeout is an inactivity timer, and pings are bytes, so it never fired; only URLSession's
+/// 900 s resource cap would have ended it. The owner's 22 logged successes took 77-119 s, and
+/// paired candidates finished at most 9 s apart (computed from his Network Log, 2026-12-23).
+@MainActor
+final class StreamStallAndCandidateRaceTests: XCTestCase {
+
+    private let start = Date(timeIntervalSince1970: 1_000_000)
+
+    /// Feeds `events` (seconds after start, SSE `type`) and returns the first stall the watch
+    /// reports when checked at each event, as the client does on every line.
+    private func firstStall(_ events: [(Double, String?)]) -> (at: Double, stall: StreamStallWatch.Stall)? {
+        var watch = StreamStallWatch(startedAt: start)
+        for (offset, type) in events {
+            let now = start.addingTimeInterval(offset)
+            watch.observe(eventType: type, at: now)
+            if let stall = watch.stall(at: now) { return (offset, stall) }
+        }
+        return nil
+    }
+
+    private func pings(from: Double, to: Double, every: Double = 15) -> [(Double, String?)] {
+        stride(from: from, through: to, by: every).map { ($0, "ping") }
+    }
+
+    // MARK: - Stall watch
+
+    /// The 2026-12-23 shape: a connection that only ever sends pings.
+    func testPingsAloneEndWithinTheFirstProgressLimit() throws {
+        let hit = try XCTUnwrap(firstStall(pings(from: 0, to: 645)), "a ping-only stream must stall")
+        XCTAssertEqual(hit.stall, .nothingStarted)
+        XCTAssertLessThanOrEqual(hit.at, StreamStallWatch.Limits.standard.firstProgress + 15)
+    }
+
+    /// Content started, then stopped while pings carried on.
+    func testProgressThatStopsIsCaught() throws {
+        var events: [(Double, String?)] = [(1, "message_start"), (2, "content_block_start")]
+        events += stride(from: 3.0, through: 30, by: 0.5).map { ($0, "content_block_delta") }
+        events += pings(from: 40, to: 640)
+        let hit = try XCTUnwrap(firstStall(events))
+        XCTAssertEqual(hit.stall, .progressStopped)
+        XCTAssertLessThanOrEqual(hit.at, 30 + StreamStallWatch.Limits.standard.progressGap + 15)
+    }
+
+    /// A normal generation, as slow as the slowest logged one (119 s), never stalls.
+    func testTheSlowestLoggedGenerationIsNotAStall() {
+        var events: [(Double, String?)] = [(0.5, nil), (2, "message_start"), (3, "content_block_start")]
+        events += stride(from: 4.0, through: 118, by: 0.25).map { ($0, "content_block_delta") }
+        events += [(118.5, "content_block_stop"), (118.6, "message_delta"), (118.7, "message_stop")]
+        XCTAssertNil(firstStall(events))
+    }
+
+    /// A slow server that pauses before content (queueing) but starts inside the limit is fine.
+    func testALateStartInsideTheLimitIsNotAStall() {
+        var events = pings(from: 0, to: 105)
+        events += [(110, "message_start")]
+        events += stride(from: 111.0, through: 220, by: 0.5).map { ($0, "content_block_delta") }
+        XCTAssertNil(firstStall(events))
+    }
+
+    /// Steady progress cannot run forever either.
+    func testSteadyProgressIsCappedByTheTotal() throws {
+        var events: [(Double, String?)] = [(1, "message_start")]
+        events += stride(from: 2.0, through: 500, by: 1).map { ($0, "content_block_delta") }
+        let hit = try XCTUnwrap(firstStall(events))
+        XCTAssertEqual(hit.stall, .overTotal)
+        XCTAssertLessThanOrEqual(hit.at, StreamStallWatch.Limits.standard.total + 1)
+    }
+
+    /// Blank lines and `event:` lines carry no event and are not progress.
+    func testLinesWithoutAnEventAreNotProgress() throws {
+        let events: [(Double, String?)] = stride(from: 0.0, through: 200, by: 5).map { ($0, nil) }
+        let hit = try XCTUnwrap(firstStall(events))
+        XCTAssertEqual(hit.stall, .nothingStarted)
+    }
+
+    /// The watch counts what it saw, for the Network Log line that explains a failure.
+    func testTheWatchCountsPingsAndProgress() {
+        var watch = StreamStallWatch(startedAt: start)
+        watch.observe(eventType: "ping", at: start.addingTimeInterval(1))
+        watch.observe(eventType: "message_start", at: start.addingTimeInterval(2))
+        watch.observe(eventType: "ping", at: start.addingTimeInterval(3))
+        watch.observe(eventType: "content_block_delta", at: start.addingTimeInterval(4))
+        XCTAssertEqual(watch.pingCount, 2)
+        XCTAssertEqual(watch.progressEventCount, 2)
+        XCTAssertEqual(watch.firstProgressAt, start.addingTimeInterval(2))
+        XCTAssertEqual(watch.lastProgressAt, start.addingTimeInterval(4))
+    }
+
+    /// The owner reads this when a generation is ended for stalling.
+    func testAStallReadsInPlainWords() {
+        let text = ClaudeService.shared.terminalGenerationError(
+            while: "generating week 3",
+            underlying: AnthropicStreamStall(stall: .nothingStarted, elapsedSeconds: 121)
+        ).localizedDescription
+        XCTAssertTrue(text.contains("week 3"), text)
+        XCTAssertTrue(text.contains("Nothing was changed"), text)
+        XCTAssertTrue(text.localizedCaseInsensitiveContains("try again"), text)
+        for jargon in ["stall", "stream", "nothingStarted", "error 1", "API"] {
+            XCTAssertFalse(text.contains(jargon), "\(jargon): \(text)")
+        }
+    }
+
+    // MARK: - Candidate race
+
+    private struct Week: Sendable, Equatable { let id: Int }
+
+    /// A week that came back is not held hostage by a stuck sibling.
+    func testAStuckSiblingDoesNotHoldAFinishedWeek() async {
+        let began = Date()
+        let results = await CandidateRace.run(count: 2, graceAfterFirstSuccess: .milliseconds(300)) { i in
+            if i == 1 { return .success(Week(id: 1)) }
+            try? await Task.sleep(for: .seconds(20))
+            return .success(Week(id: 2))
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(began), 5, "waited on the stuck candidate")
+        XCTAssertEqual(results.map(\.0), [1, 2])
+        if case .success(let week) = results[0].1 { XCTAssertEqual(week, Week(id: 1)) } else { XCTFail("candidate 1 lost") }
+        if case .success = results[1].1 { XCTFail("the stuck candidate cannot have finished") }
+    }
+
+    /// Both back inside the grace: both are kept, so the better one can still be chosen.
+    func testSiblingsInsideTheGraceAreBothKept() async {
+        let results = await CandidateRace.run(count: 2, graceAfterFirstSuccess: .seconds(5)) { i in
+            if i == 2 { try? await Task.sleep(for: .milliseconds(200)) }
+            return .success(Week(id: i))
+        }
+        XCTAssertEqual(results.compactMap { try? $0.1.get() }, [Week(id: 1), Week(id: 2)])
+    }
+
+    /// A failure does not start the clock: the other candidate may still bring the week.
+    func testAFailureDoesNotCutOffTheOtherCandidate() async {
+        let results = await CandidateRace.run(count: 2, graceAfterFirstSuccess: .milliseconds(100)) { i in
+            if i == 1 { return .failure(URLError(.networkConnectionLost)) }
+            try? await Task.sleep(for: .milliseconds(600))
+            return .success(Week(id: 2))
+        }
+        XCTAssertEqual(try? results[1].1.get(), Week(id: 2))
+    }
+}
