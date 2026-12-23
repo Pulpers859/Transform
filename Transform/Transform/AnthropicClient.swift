@@ -392,6 +392,7 @@ final class AnthropicClient {
 
                 if httpResponse.statusCode == 200 {
                     let durationMs = Int(Date().timeIntervalSince(startedAt) * 1000)
+                    let lifecycleAtEnd = AppLifecycleMonitor.shared.snapshot()
                     logRequest(
                         requestID: requestID,
                         event: "success",
@@ -400,6 +401,11 @@ final class AnthropicClient {
                             "status": "\(httpResponse.statusCode)",
                             "response_bytes": "\(data.count)",
                             "duration_ms": "\(durationMs)",
+                            // Whether the app left the screen while this ran. Only failures said so,
+                            // so a success with the phone locked (the 2026-12-23 device test of
+                            // background generation) could not be told from one on screen.
+                            "lifecycle_end": lifecycleAtEnd.phase.rawValue,
+                            "lifecycle_transitions": "\(lifecycleAtEnd.generation - lifecycleAtStart.generation)",
                             "server_request_id": serverRequestID(from: httpResponse) ?? "n/a"
                         ].merging(cacheUsageDetails(from: data)) { current, _ in current }
                     )

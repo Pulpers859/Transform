@@ -142,9 +142,11 @@ Format per incident: symptom → root cause → fix → doctrine ("do not re-fig
   waiting 60 s after the first candidate succeeds. The Network Log gains a `headers` line and, on
   failure, `server_request_id`, ping and progress counts and `lifecycle_transitions`.
   `ContinuedProcessingClaim` (BGContinuedProcessingTask, iOS 26) asks iOS to keep a user-started
-  generation running after a lock or app switch; whether iOS grants it on a Signulous re-signed
-  build is unverified (Network Log `[ContinuedProcessing]` lines answer it). Force-quit still ends
-  it, per Apple. Tests: StreamStallAndCandidateRaceTests, ContinuedProcessingPlanTests.
+  generation running after a lock or app switch. Device test (sideload 16, f078357, owner's Network
+  Log 2026-12-23): `[ContinuedProcessing] submitted` 23:01:46, `granted` 23:01:47; both candidates
+  succeeded in 85.3 s and 96.0 s; `completed success=true` 23:03:33. The owner says he locked the
+  phone a couple of seconds in (the success line did not yet record lifecycle; it does now).
+  Force-quit still ends it, per Apple; not tested. Tests: StreamStallAndCandidateRaceTests, ContinuedProcessingPlanTests.
 - **Doctrine**: an inactivity timeout is not a progress timeout on a stream with keep-alives, and
   a buffered tool parameter is not progress either: bound a paid call by its start and its total,
   never by gaps, until a real event timeline has been measured. Log enough mid-call to place a hang.
