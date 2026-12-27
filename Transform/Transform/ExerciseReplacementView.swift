@@ -17,12 +17,11 @@ struct ExerciseReplacementView: View {
         ExerciseReplacement.candidates(for: exercise, avoidedKeys: avoidedKeys)
     }
 
-    /// Marked painful in the app, or named as painful in the Settings pain note. A swap must not
+    /// Marked painful in the app, or switched off under the Settings pain note. A swap must not
     /// offer back a lift that new weeks leave out.
     private var avoidedKeys: Set<String> {
         ExercisePainReview.activeKeys(from: programs).union(
-            ClaudeService.shared.namedPainLifts(in: AppSettingsStore.currentPainHistory)
-                .excluded.map(ExerciseWeightEntry.canonicalLookupKey))
+            AppSettingsStore.leftOutLifts.map(ExerciseWeightEntry.canonicalLookupKey))
     }
 
     /// Alternatives without a note first, then the ones that are harder or work different primary areas.

@@ -523,11 +523,10 @@ struct WorkoutDayDetailView: View {
     private var previousBlockRatings: WorkoutEffortGovernance.Signal {
         guard day.weekNumber == 1, let program = day.program else { return .neutral }
         let started = program.createdDate
-        var earlier = FetchDescriptor<WorkoutProgram>(
+        let earlier = FetchDescriptor<WorkoutProgram>(
             predicate: #Predicate { $0.createdDate < started },
             sortBy: [SortDescriptor(\.createdDate, order: .reverse)])
-        earlier.fetchLimit = 1
-        let previous = (try? modelContext.fetch(earlier))?.first
+        let previous = WorkoutProgram.lastTrained(in: (try? modelContext.fetch(earlier)) ?? [])
         return WorkoutEffortGovernance.signal(
             startingBlockAfter: (previous?.days ?? []).compactMap(\.ratedSessionFeedback))
     }

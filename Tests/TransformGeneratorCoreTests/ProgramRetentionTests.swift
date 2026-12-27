@@ -42,6 +42,22 @@ final class ProgramRetentionTests: XCTestCase {
         return program
     }
 
+    // MARK: - Which block's ratings carry over
+
+    /// Rebuilding a plan before training it left an untrained block on top, so generation read "no
+    /// pain reported" while the workout card, looking one block further back, held the weights.
+    func testAnUntrainedRebuiltBlockIsNotTheLastTrainedOne() {
+        let older = makeProgram { $0.isCompleted = true }
+        older.createdDate = Date(timeIntervalSince1970: 1_000)
+        let trained = makeProgram { $0.isCompleted = true }
+        trained.createdDate = Date(timeIntervalSince1970: 2_000)
+        let rebuilt = makeProgram { _ in }
+        rebuilt.createdDate = Date(timeIntervalSince1970: 3_000)
+
+        XCTAssertTrue(WorkoutProgram.lastTrained(in: [older, rebuilt, trained]) === trained)
+        XCTAssertNil(WorkoutProgram.lastTrained(in: [rebuilt]))
+    }
+
     // MARK: - The regression
 
     /// A substitution is athlete history the generator reads back, so the program must be

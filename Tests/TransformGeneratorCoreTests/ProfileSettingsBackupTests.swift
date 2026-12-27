@@ -60,6 +60,15 @@ final class ProfileSettingsBackupTests: XCTestCase {
         XCTAssertEqual(target.string(forKey: AppSettingsKeys.analysisPainHistory), "Shoulder pain pressing overhead")
     }
 
+    /// Losing these on a new phone would put a painful lift back into the plan.
+    func testSwitchedOffLiftsRoundTrip() throws {
+        let source = try freshDefaults()
+        source.set("EZ-Bar Skull Crusher\nLeg Press", forKey: AppSettingsKeys.leftOutLifts)
+        let target = try freshDefaults()
+        try roundTrip(source, into: target)
+        XCTAssertEqual(target.string(forKey: AppSettingsKeys.leftOutLifts), "EZ-Bar Skull Crusher\nLeg Press")
+    }
+
     /// A backup written before any of this, or one holding none of these settings, changes
     /// nothing already on the phone.
     func testABackupWithoutTheseSettingsLeavesThePhoneAlone() throws {

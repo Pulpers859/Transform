@@ -814,8 +814,8 @@ struct WorkoutView: View {
             // both wasted work and a chance for the two halves to disagree.
             let progressionLookup = makeProgressionLookup(
                 performanceLogs: exercisePerformanceLogs, targetWeek: 1,
-                // Newest first and not yet replaced: the block that just ended.
-                previousBlockDays: programs.first?.days ?? [])
+                // Not yet replaced, so this includes the block that just ended.
+                previousBlockDays: WorkoutProgram.lastTrained(in: programs)?.days ?? [])
             let performanceHistory = compactPerformanceHistory(from: exerciseWeightEntries, lookup: progressionLookup)
             // A new block: the active program is archived only after this week is saved.
             let history = exerciseHistoryContext(from: programs, planningNewBlock: true)
@@ -827,7 +827,8 @@ struct WorkoutView: View {
                 skipHistory: recurringSkipHistory(across: programs),
                 exerciseHistory: history,
                 progressionVerdicts: progressionVerdictContexts(from: exerciseWeightEntries, lookup: progressionLookup),
-                currentPainHistory: AppSettingsStore.currentPainHistory
+                currentPainHistory: AppSettingsStore.currentPainHistory,
+                leftOutLifts: AppSettingsStore.leftOutLifts
             )
             let response = generationResult.response
             try Task.checkCancellation()
@@ -941,7 +942,8 @@ struct WorkoutView: View {
                 skipHistory: recurringSkipHistory(across: programs),
                 exerciseHistory: history,
                 progressionVerdicts: progressionVerdictContexts(from: exerciseWeightEntries, lookup: progressionLookup),
-                currentPainHistory: AppSettingsStore.currentPainHistory
+                currentPainHistory: AppSettingsStore.currentPainHistory,
+                leftOutLifts: AppSettingsStore.leftOutLifts
             )
             let response = generationResult.response
             try Task.checkCancellation()

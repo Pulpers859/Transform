@@ -1564,7 +1564,7 @@ extension ClaudeService {
         // Checked last and only for a report that names the shoulder: this runs inside the
         // catalogue's sort comparators, once per exercise per comparison.
         guard namesTheJoint else { return false }
-        return namesAProblem || Self.painNoteBlames(areaPrefixes: ["shoulder", "delt"], in: normalized)
+        return namesAProblem || Self.blamesShoulder(in: normalized)
     }
 
     // MARK: - Week-over-Week Plan Diff

@@ -5,227 +5,92 @@ import XCTest
 /// prescribed skull crushers in all four simulated weeks. Owner's instruction, which limits the
 /// fix: "Don't attack exercises that I don't mark or talk about hurting."
 ///
-/// The first reader matched words across the whole sentence. An independent audit found it removed
-/// flat bench for "incline bench hurts my shoulder", removed face pulls for helping, and ignored
-/// "No skull crushers, they hurt my elbow". Every phrasing below was read by both versions or added
-/// from that audit.
+/// Two versions decided from the note's wording which lift to remove, and independent audits found
+/// both removing lifts the note never blamed. The note now only offers lifts; a switch removes one.
 @MainActor
 final class NamedPainLiftTests: XCTestCase {
     private let service = ClaudeService.shared
     private let skull = "EZ-Bar Skull Crusher"
 
-    /// Every one of these must change nothing.
-    func testNotesThatDoNotBlameALiftRemoveNothing() {
-        for note in [
-            "",
-            "(none)",
-            "No major active injury reported; monitor overuse and recovery around long shifts",
-            "Lower back pain with lumbar extension.",
-            "Left anterior shoulder pain during neutral-grip overhead pressing",
-            "Tennis elbow on the right",
-            "No pain on rows",
-            "Dips don't bother it",
-            "Dips don\u{2019}t bother it",
-            "Skull crushers are pain-free",
-            "Skull crushers never hurt",
-            "Skull crushers used to hurt my elbow",
-            "Elbow pain on skull crushers resolved last year",
-            "I had knee pain but squats feel great now",
-            "Squats feel great, knee pain gone",
-            "Hamstrings sore from Romanian deadlifts",
-            "Legs sore after back squats",
-            "Shoulders sore from lateral raises",
-            "Face pulls help my shoulder pain",
-            "Back extensions helped my back pain",
-            "Knee hurts so I do leg press and leg extensions",
-            "Hurt my back deadlifting in 2015",
-            "No squat pain",
-            "No elbow or knee pain",
-            "Knee pain, leg press and leg curls today",
-            "Squats and lunges are fine, no knee pain",
-            "Shoulder pain gone since I dropped the barbell bench years ago",
-            "Hip thrusts relieve my back pain",
-            "Rehabbing my elbow with hammer curls",
-            "Elbow pain, using rope pushdowns for now",
-            "Leg press feels strong",
-            "Back pain improved with Romanian deadlifts",
-            "Deadlifts do not hurt",
-            "Squats don't hurt my knees",
-            "Bench doesn't really bother my shoulder",
-            "Shoulder tightness",
-            "Hurt my back deadlifting years ago",
-            "Wrist is fine on front squats",
-            "Lower back tightness after deadlifts, nothing serious",
-            "My back hurts from work",
-            "Back pain from sitting, deadlifts help",
-            "Knee surgery 2019, squats are fine now",
-            "I hate lunges"
-        ] {
-            let read = service.namedPainLifts(in: note)
-            XCTAssertEqual(read.excluded.union(read.lastResort).sorted(), [], note)
-        }
+    /// Sentences like the ones that broke both earlier versions. With nothing switched on, the plan
+    /// matches the plan for a lifter with no note at all. The note names no joint, because a joint
+    /// complaint has its own, older rules that may reorder choices.
+    func testANoteAloneRemovesNothing() {
+        let lifter = PlanningPersonaFixtures.lifters[4]
+        let plain = PlanningPersonaFixtures.block(lifter, service: service, weeks: 1)[0]
+        XCTAssertTrue(plain.names.contains(skull), "Premise: this lifter is given skull crushers")
+        var noted = lifter
+        noted.painHistory = "Skull crushers hurt. Don't skip leg press. Can't find a hack squat at my gym."
+        let week = PlanningPersonaFixtures.block(noted, service: service, weeks: 1)[0]
+        XCTAssertEqual(week.menus.map { $0.map(\.exerciseName) }, plain.menus.map { $0.map(\.exerciseName) })
+        XCTAssertNil(service.exerciseHistory(nil, leavingOut: []), "nothing switched on leaves nil history nil")
     }
 
-    /// Every one of these removes the skull crusher and touches nothing else.
-    func testTheWaysPeopleBlameOneLift() {
-        for note in [
-            "Skull crushers hurt my elbow",
-            "Elbow pain on skull crushers.",
-            "On skull crushers, my elbow hurts",
-            "Can't do skull crushers without elbow pain",
-            "Elbow sore after skull crushers",
-            "Skull crushers hurt but rope pushdowns are fine",
-            "Skull crushers hurt my elbow, so I use rope pushdowns",
-            "Skull crushers hurt my elbow, no pain on rope pushdowns",
-            "Skull crushers hurt; use rope pushdowns instead",
-            "No pain on rope pushdowns but skull crushers hurt",
-            "No skull crushers, they hurt my elbow",
-            "I don't do skull crushers because they hurt my elbow",
-            "Skull crushers hurt my elbow and I don't like them",
-            "Skullcrushers hurt my elbow",
-            "Skull crushers hurt more than rope pushdowns",
-            "Elbow tendinitis from skull crushers",
-            "Avoid skull crushers",
-            "No skull crushers",
-            "Skull crushers, elbow pain",
-            "Skull crushers hurt and rope pushdowns are fine",
-            "Skull crushers are bad for my elbow, they hurt",
-            "Elbow pain since 2024 on skull crushers",
-            "SKULL CRUSHERS HURT",
-            "Elbow hurts on skull crushers, shoulders are fine",
-            "Skull crushers still hurt my elbow"
-        ] {
-            let read = service.namedPainLifts(in: note)
-            XCTAssertEqual(read.excluded.sorted(), [skull], note)
-            XCTAssertEqual(read.lastResort.sorted(), [], note)
-        }
-    }
-
-    func testWhatOtherNotesRemoveAndDemote() {
-        let cases: [(note: String, excluded: [String], lastResort: [String])] = [
-            ("Occasional elbow discomfort on skull crushers.", [], ["EZ-Bar Skull Crusher"]),
-            ("Skull crushers sometimes bother my elbow", [], ["EZ-Bar Skull Crusher"]),
-            ("Skull crushers and preacher curls aggravate my elbow", ["EZ-Bar Preacher Curl", "EZ-Bar Skull Crusher"], []),
-            ("Elbow pain on skull crushers, preacher curls and dips, rows are fine", ["Dip (Assisted or Weighted)", "EZ-Bar Preacher Curl", "EZ-Bar Skull Crusher"], []),
-            ("Skull crushers hurt my elbow, mild knee ache on squats", ["EZ-Bar Skull Crusher"], ["Back Squat", "Belt Squat", "Dumbbell Bulgarian Split Squat", "Front Squat", "Hack Squat", "Pendulum Squat", "Sissy Squat"]),
-            ("Low back pain, worse with deadlifts, better with walking", ["Barbell Sumo Deadlift", "Trap Bar Deadlift"], ["Barbell Romanian Deadlift", "Barbell Stiff-Leg Deadlift", "Dumbbell Single-Leg Romanian Deadlift"]),
-            ("Low back pain on Romanian deadlifts", ["Barbell Romanian Deadlift"], []),
-            ("Free weight squats hurt my knees", ["Back Squat"], ["Belt Squat", "Dumbbell Bulgarian Split Squat", "Front Squat", "Hack Squat", "Pendulum Squat", "Sissy Squat"]),
-            ("Good mornings hurt my back", ["Barbell Good Morning"], []),
-            ("Dips hurt my shoulder", ["Dip (Assisted or Weighted)"], []),
-            ("Knee pain with lunges", ["Dumbbell Reverse Lunge", "Dumbbell Walking Lunge"], []),
-            ("Incline bench hurts my shoulder", ["Incline Barbell Press"], ["Incline Dumbbell Press", "Incline Smith Machine Press"]),
-            ("Incline bench press hurts my shoulder", ["Incline Barbell Press"], ["Incline Dumbbell Press", "Incline Smith Machine Press"]),
-            ("Dumbbell bench hurts my shoulder", ["Dumbbell Bench Press"], []),
-            ("DB bench hurts my shoulder", ["Dumbbell Bench Press"], []),
-            ("Close grip bench hurts my wrist", ["Close-Grip Barbell Bench Press"], []),
-            ("Decline bench hurts", ["Decline Barbell Bench Press"], []),
-            ("Bench hurts my shoulder", ["Flat Barbell Bench Press"], ["Decline Barbell Bench Press", "Dumbbell Bench Press", "Smith Machine Bench Press"]),
-            ("Pullups hurt my elbow", ["Pull-Up (Weighted or Assisted)"], []),
-            ("Shoulder press hurts", ["Dumbbell Shoulder Press", "Machine Shoulder Press", "Seated Dumbbell Shoulder Press"], []),
-            ("Upright rows pinch my shoulder", ["Cable Upright Row"], []),
-            ("Pushdowns hurt my elbow", ["Cable Triceps Pressdown", "Rope Triceps Pressdown", "V-Bar Pressdown"], []),
-            ("Back pain, avoid deadlifts", ["Barbell Sumo Deadlift", "Trap Bar Deadlift"], ["Barbell Romanian Deadlift", "Barbell Stiff-Leg Deadlift", "Dumbbell Single-Leg Romanian Deadlift"]),
-            ("Hip pain, sumo deadlifts are the worst", ["Barbell Sumo Deadlift"], []),
-            ("Wrist pain with barbell curls and front squats", ["Barbell Curl", "Front Squat"], []),
-            ("No knee pain on squats but lunges hurt", ["Dumbbell Reverse Lunge", "Dumbbell Walking Lunge"], []),
-            ("Lateral raises pinch my shoulder", [], []),
-            ("Left shoulder pain on overhead press, dips and bench are fine", ["Barbell Overhead Press"], []),
-            ("Wrist hurts on front squat not back squat", ["Front Squat"], []),
-            ("Can't squat, knees hurt", ["Back Squat"], ["Belt Squat", "Dumbbell Bulgarian Split Squat", "Front Squat", "Hack Squat", "Pendulum Squat", "Sissy Squat"]),
-            ("Painful: dips, skull crushers", ["Dip (Assisted or Weighted)", "EZ-Bar Skull Crusher"], []),
-            ("Left knee: hurts on hack squat and leg extension", ["Hack Squat", "Machine Leg Extension"], []),
-            ("Bicep pain on preacher curls, barbell curls OK", ["EZ-Bar Preacher Curl"], [])
+    func testWhichLiftsANoteOffers() {
+        let deadlifts = ["Trap Bar Deadlift", "Barbell Sumo Deadlift", "Barbell Romanian Deadlift",
+                         "Barbell Stiff-Leg Deadlift", "Dumbbell Single-Leg Romanian Deadlift"]
+        let cases: [(note: String, offered: [String])] = [
+            ("", []),
+            ("(none)", []),
+            ("Lower back pain with lumbar extension.", []),
+            ("Left anterior shoulder pain during neutral-grip overhead pressing", []),
+            ("Rows and curls hurt", []),
+            ("Skull crushers hurt my elbow", [skull]),
+            ("SKULL-CRUSHERS", [skull]),
+            ("Skullcrushers", [skull]),
+            ("Don't skip leg press", ["Leg Press"]),
+            ("Low back pain on Romanian deadlifts", ["Barbell Romanian Deadlift"]),
+            ("Back pain, avoid deadlifts", deadlifts),
+            ("Good mornings hurt my back", ["Barbell Good Morning"]),
+            ("Incline bench hurts", ["Incline Barbell Press", "Incline Dumbbell Press", "Incline Smith Machine Press"]),
+            ("DB bench and pullups", ["Dumbbell Bench Press", "Pull-Up (Weighted or Assisted)"]),
+            ("Leg curls", ["Lying Leg Curl", "Machine Leg Curl", "Seated Leg Curl"]),
+            ("Dips, rope pushdowns and pushdowns",
+             ["Dip (Assisted or Weighted)", "Rope Triceps Pressdown", "Cable Triceps Pressdown", "V-Bar Pressdown"])
         ]
-        for row in cases {
-            let read = service.namedPainLifts(in: row.note)
-            XCTAssertEqual(read.excluded.sorted(), row.excluded, row.note)
-            XCTAssertEqual(read.lastResort.sorted(), row.lastResort, row.note)
-        }
+        for row in cases { XCTAssertEqual(service.liftsNamed(in: row.note), row.offered, row.note) }
     }
 
-    /// Lists on either side of the complaint, and lists that have nothing to do with it.
-    func testListsAroundTheComplaint() {
-        let knees = service.namedPainLifts(in: "Squats, lunges and leg press hurt my knees")
-        XCTAssertEqual(knees.excluded, ["Back Squat", "Dumbbell Walking Lunge", "Dumbbell Reverse Lunge", "Leg Press"])
-        XCTAssertEqual(service.namedPainLifts(in: "Elbow pain on skull crushers, dips and preacher curls").excluded,
-                       [skull, "Dip (Assisted or Weighted)", "EZ-Bar Preacher Curl"])
-        for note in ["I do squats, bench and dips, my elbow hurts on skull crushers",
-                     "Squats, bench and deadlifts are my main lifts, elbow hurts on skull crushers",
-                     "Squats, bench, deadlifts. Elbow hurts on skull crushers",
-                     "Rows, pulldowns, but skull crushers hurt"] {
-            XCTAssertEqual(service.namedPainLifts(in: note).excluded, [skull], note)
-        }
-    }
-
-    /// A family word is not guessed at; Settings asks which one.
-    func testAFamilyWordIsReportedAsUnclear() {
-        XCTAssertEqual(service.namedPainLifts(in: "Lateral raises pinch my shoulder"),
-                       ClaudeService.NamedPainLifts(unclear: ["lateral raise"]))
-        XCTAssertEqual(service.namedPainLifts(in: "No pain on rows").unclear, [])
-    }
-
-    /// Every lift the reader can remove is a real catalogue exercise.
     func testEveryCatalogueLiftCanBeNamed() {
-        let names = Set(service.exerciseMetadataEntries.map(\.canonicalName))
-        for name in names {
-            let read = service.namedPainLifts(in: "\(name) hurts")
-            XCTAssertEqual(read.excluded, [name], name)
-            XCTAssertTrue(read.excluded.union(read.lastResort).isSubset(of: names), name)
-            XCTAssertEqual(service.namedPainLifts(in: "\(name) is fine").excluded, [], name)
+        for name in service.exerciseMetadataEntries.map(\.canonicalName) {
+            XCTAssertEqual(service.liftsNamed(in: "\(name) hurts"), [name])
         }
     }
 
-    func testMarkedAndNamedPainAddUp() throws {
-        XCTAssertNil(service.exerciseHistory(nil, addingPainNamedIn: "Lower back pain"), "no named lift leaves nil history nil")
+    /// No word offers a lift the planner does not know, and none buries the lifter in switches.
+    func testOffersAreRealAndShort() {
+        let names = Set(service.exerciseMetadataEntries.map(\.canonicalName))
+        for word in ["deadlifts", "squats", "split squats", "lunges", "bench", "incline bench", "shoulder press", "rdls",
+                     "pushdowns", "lateral raises", "calf raises", "leg raises", "leg curls", "preacher curls", "hammer curls",
+                     "upright rows", "cable rows", "pulldowns", "flyes", "shrugs", "kickbacks", "pullovers"] {
+            let offered = service.liftsNamed(in: word)
+            XCTAssertTrue((1...7).contains(offered.count), "\(word): \(offered)")
+            XCTAssertTrue(names.isSuperset(of: offered), "\(word): \(offered)")
+        }
+    }
 
+    func testMarkedAndSwitchedOffPainAddUp() throws {
         let marked = ExerciseWeightEntry.canonicalLookupKey("Cable Fly")
+        let key = ExerciseWeightEntry.canonicalLookupKey(skull)
         let history = ClaudeService.ExerciseHistoryContext(
-            painExercises: [marked], equipmentSkipExercises: [ExerciseWeightEntry.canonicalLookupKey(skull)],
-            priorMesocycleExercises: ["x"], mesocycleIndex: 3)
-        let merged = try XCTUnwrap(service.exerciseHistory(
-            history, addingPainNamedIn: "Skull crushers hurt my elbow. Preacher curls sometimes hurt it."))
-        XCTAssertEqual(merged.painExercises, [marked, ExerciseWeightEntry.canonicalLookupKey(skull)])
-        XCTAssertEqual(merged.equipmentSkipExercises, [ExerciseWeightEntry.canonicalLookupKey("EZ-Bar Preacher Curl")],
-                       "a lift that is out is not also a last resort")
+            painExercises: [marked], equipmentSkipExercises: [key], priorMesocycleExercises: ["x"], mesocycleIndex: 3)
+        let merged = try XCTUnwrap(service.exerciseHistory(history, leavingOut: [skull]))
+        XCTAssertEqual(merged.painExercises, [marked, key])
+        XCTAssertEqual(merged.equipmentSkipExercises, [], "a lift that is out is not also a last resort")
         XCTAssertEqual(merged.priorMesocycleExercises, ["x"])
         XCTAssertEqual(merged.mesocycleIndex, 3)
     }
 
+    func testTheSwitchesAreStoredAndReadBack() {
+        let stored = AppSettingsStore.encodeLeftOutLifts([skull, "Leg Press", skull])
+        XCTAssertEqual(AppSettingsStore.decodeLeftOutLifts(stored), [skull, "Leg Press"])
+        XCTAssertEqual(AppSettingsStore.decodeLeftOutLifts(""), [])
+    }
+
     /// End to end: the lift is gone from all four weeks and the arms are still trained.
-    func testAPainfulLiftStaysOutOfTheWholeBlock() { assertAbsent(note: "Skull crushers hurt my elbow") }
-
-    func testAnOccasionallySoreLiftGivesWayToAnAlternative() {
-        assertAbsent(note: "Occasional elbow discomfort on skull crushers.")
-    }
-
-    /// The analysis text is the AI's, and the lifter cannot see why it would remove something.
-    func testTheAnalysisTextAloneDoesNotMakeALiftVanish() {
+    func testASwitchedOffLiftStaysOutOfTheWholeBlock() {
         var lifter = PlanningPersonaFixtures.lifters[4]
-        lifter.writtenInjuryNotes = "Elbow pain on skull crushers."
-        XCTAssertTrue(PlanningPersonaFixtures.block(lifter, service: service, weeks: 1)[0].names.contains(skull))
-    }
-
-    /// A long note must still leave a week that can be built: 5 or 6 lifts every training day.
-    func testANoteNamingManyLiftsStillBuildsFullWeeks() {
-        var lifter = PlanningPersonaFixtures.lifters[5]
-        lifter.painHistory = """
-            Skull crushers, pushdowns and dips hurt my elbow. Squats, lunges, leg press and leg extensions hurt my knees.
-            Deadlifts, Romanian deadlifts and good mornings hurt my back. Bench press, incline bench, shoulder press and
-            upright rows hurt my shoulder. Pull-ups and preacher curls hurt my elbow.
-            """
-        let named = service.namedPainLifts(in: lifter.painHistory)
-        XCTAssertGreaterThanOrEqual(named.excluded.count, 20, "\(named.excluded.sorted())")
-        for (index, week) in PlanningPersonaFixtures.block(lifter, service: service, weeks: 2).enumerated() {
-            XCTAssertTrue(week.names.isDisjoint(with: named.excluded), "week \(index + 1): \(week.names.intersection(named.excluded))")
-            XCTAssertTrue(week.menus.filter { !$0.isEmpty }.allSatisfy { (5...6).contains($0.count) },
-                          "week \(index + 1): \(week.menus.map(\.count))")
-        }
-    }
-
-    private func assertAbsent(note: String) {
-        var lifter = PlanningPersonaFixtures.lifters[4]
-        lifter.painHistory = note
+        lifter.leftOut = [skull]
         for (index, week) in PlanningPersonaFixtures.block(lifter, service: service).enumerated() {
             XCTAssertFalse(week.names.contains(skull), "week \(index + 1)")
             let triceps = week.days.flatMap(\.exercises).reduce(0) { $0 + service.directSetCredit(for: $1, area: "Triceps") }
@@ -234,30 +99,50 @@ final class NamedPainLiftTests: XCTestCase {
         }
     }
 
-    /// A lift named after week 1 leaves week 2, even though weeks otherwise carry over.
-    func testANoteAddedMidBlockRemovesACarriedOverLift() throws {
+    /// Many switches must still leave a week that can be built: 5 or 6 lifts every training day.
+    func testManySwitchedOffLiftsStillBuildFullWeeks() {
+        var lifter = PlanningPersonaFixtures.lifters[5]
+        lifter.leftOut = service.liftsNamed(in: """
+            Skull crushers, pushdowns, dips, squats, lunges, leg press, leg extensions, deadlifts, good mornings,
+            bench press, incline bench, shoulder press, upright rows, pull-ups, preacher curls
+            """)
+        XCTAssertGreaterThanOrEqual(lifter.leftOut.count, 25)
+        for (index, week) in PlanningPersonaFixtures.block(lifter, service: service, weeks: 2).enumerated() {
+            XCTAssertEqual(week.names.intersection(lifter.leftOut), [], "week \(index + 1)")
+            XCTAssertTrue(week.menus.filter { !$0.isEmpty }.allSatisfy { (5...6).contains($0.count) },
+                          "week \(index + 1): \(week.menus.map(\.count))")
+        }
+    }
+
+    /// A lift switched off after week 1 leaves week 2, even though weeks otherwise carry over.
+    func testALiftSwitchedOffMidBlockIsNotCarriedOver() {
         let lifter = PlanningPersonaFixtures.lifters[4]
         let weekOne = PlanningPersonaFixtures.block(lifter, service: service, weeks: 1)[0]
-        XCTAssertTrue(weekOne.names.contains(skull), "Premise: this lifter is given skull crushers without a note")
-        let current = PlanningPersonaFixtures.analysis(lifter).withPainHistory("Skull crushers hurt my elbow")
-        XCTAssertEqual(current.inputContext?.profile.painHistory, "Skull crushers hurt my elbow")
-        let intent = service.trainingIntentPlan(from: current)
+        XCTAssertTrue(weekOne.names.contains(skull), "Premise: this lifter is given skull crushers")
+        let intent = service.trainingIntentPlan(from: PlanningPersonaFixtures.analysis(lifter))
         let weekTwo = service.preSelectedExercisePlan(
             for: service.programBlueprint(for: intent, weekNumber: 2), trainingIntent: intent, weekNumber: 2,
-            previousWeekDays: weekOne.days, exerciseHistory: service.exerciseHistory(nil, addingPainNamedIn: "Skull crushers hurt my elbow"))
+            previousWeekDays: weekOne.days, exerciseHistory: service.exerciseHistory(nil, leavingOut: [skull]))
         XCTAssertFalse(weekTwo.menus.joined().contains { $0.exerciseName == skull })
+    }
+
+    /// The AI reads the note as it stands now, not as saved with the block.
+    func testTheCurrentNoteReplacesTheSavedOne() {
+        let current = PlanningPersonaFixtures.analysis(PlanningPersonaFixtures.lifters[4]).withPainHistory("New note")
+        XCTAssertEqual(current.inputContext?.profile.painHistory, "New note")
     }
 
     // MARK: - Everyday wording reaches the joint rules too
 
     func testPlainWordsRegisterAsAShoulderProblem() {
         for note in ["Shoulder hurts on overhead press", "Right shoulder cranky on incline press", "Tweaked my shoulder benching",
-                     "Knees are fine, shoulders hurt", "Shoulders and elbows hurt"] {
+                     "Knees are fine, shoulders hurt", "Shoulders and elbows hurt", "Can't press without my shoulder hurting"] {
             XCTAssertTrue(service.hasShoulderRisk(injuryRiskFocus: note), note)
         }
         for note in ["Dips don't hurt my shoulder", "Shoulders are my strong point", "Knee hurts on squats",
                      "Elbow hurts on skull crushers, shoulders are fine", "Knees hurt but shoulders feel strong",
-                     "Elbow hurts and shoulders are fine"] {
+                     "Elbow hurts and shoulders are fine",
+                     "Dips won\u{2019}t hurt my shoulder", "My shoulders haven't bothered me", "Knee strain from shoulder width squats"] {
             XCTAssertFalse(service.hasShoulderRisk(injuryRiskFocus: note), note)
         }
     }

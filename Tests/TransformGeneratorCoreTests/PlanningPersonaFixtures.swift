@@ -9,6 +9,8 @@ enum PlanningPersonaFixtures {
         let days: Int
         let priorities: [(area: String, level: String, styles: [String])]
         var painHistory = ""
+        /// Switched off under the pain note in Settings.
+        var leftOut: [String] = []
         var writtenInjuryNotes = ""
     }
 
@@ -73,7 +75,7 @@ enum PlanningPersonaFixtures {
         return (1...weeks).map { week in
             let plan = service.preSelectedExercisePlan(
                 for: service.programBlueprint(for: intent, weekNumber: week), trainingIntent: intent, weekNumber: week,
-                previousWeekDays: previous, exerciseHistory: service.exerciseHistory(history, addingPainNamedIn: lifter.painHistory))
+                previousWeekDays: previous, exerciseHistory: service.exerciseHistory(history, leavingOut: lifter.leftOut))
             let days = plan.menus.indices.map { index in
                 WorkoutDayResponse(
                     dayNumber: (week - 1) * 7 + index + 1,

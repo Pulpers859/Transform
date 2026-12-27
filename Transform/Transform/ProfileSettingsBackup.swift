@@ -60,6 +60,8 @@ nonisolated struct ProfileSettingsSnapshot: Codable {
     /// from this date (`AppSettingsStore.bodyWeightGoalSetAt`), so restoring the goal without
     /// it would measure from the wrong starting weight. Absent in older backups.
     var bodyWeightGoalSetAt: Double? = nil
+    /// Lifts switched off under the pain note. Absent in older backups.
+    var leftOutLifts: String? = nil
 
     static func fromUserDefaults(_ d: UserDefaults = .standard) -> ProfileSettingsSnapshot {
         return ProfileSettingsSnapshot(
@@ -113,7 +115,8 @@ nonisolated struct ProfileSettingsSnapshot: Codable {
             appearanceMode: d.object(forKey: AppSettingsKeys.appearanceMode) as? Int,
             nutritionShiftWorkMode: d.string(forKey: AppSettingsKeys.nutritionShiftWorkMode),
             bodyWeightGoalSetAt: (d.object(forKey: AppSettingsKeys.bodyWeightGoalSetAt) as? NSNumber)
-                .map(\.doubleValue).flatMap { $0 > 0 ? $0 : nil }
+                .map(\.doubleValue).flatMap { $0 > 0 ? $0 : nil },
+            leftOutLifts: d.string(forKey: AppSettingsKeys.leftOutLifts)
         )
     }
 
@@ -168,6 +171,7 @@ nonisolated struct ProfileSettingsSnapshot: Codable {
         if let v = appearanceMode { d.set(v, forKey: AppSettingsKeys.appearanceMode) }
         if let v = nutritionShiftWorkMode { d.set(v, forKey: AppSettingsKeys.nutritionShiftWorkMode) }
         if let v = bodyWeightGoalSetAt { d.set(v, forKey: AppSettingsKeys.bodyWeightGoalSetAt) }
+        if let v = leftOutLifts { d.set(v, forKey: AppSettingsKeys.leftOutLifts) }
     }
 
     // MARK: - Settings the app stores as text

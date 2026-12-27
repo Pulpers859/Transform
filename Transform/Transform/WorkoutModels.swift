@@ -142,6 +142,13 @@ class WorkoutProgram {
                 }
         }
     }
+
+    /// The most recent block the lifter actually trained. A block that was generated and then
+    /// rebuilt before any session is skipped, so generation and the workout card carry over the
+    /// same ratings. Covered by `ProgramRetentionTests`.
+    static func lastTrained(in programs: [WorkoutProgram]) -> WorkoutProgram? {
+        programs.sorted { $0.createdDate > $1.createdDate }.first(where: \.hasAthleteHistory)
+    }
 }
 
 /// Which week of the mesocycle is the deload — in ONE place.

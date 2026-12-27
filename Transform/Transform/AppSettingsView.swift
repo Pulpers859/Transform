@@ -380,6 +380,7 @@ struct AppSettingsView: View {
         UserDefaults.standard.set(String(format: "%.1f", seed.sleepHours), forKey: keys.analysisSleepHours)
         UserDefaults.standard.set(seed.sleepNotes, forKey: keys.analysisSleepNotes)
         UserDefaults.standard.set(seed.painHistory, forKey: keys.analysisPainHistory)
+        UserDefaults.standard.removeObject(forKey: keys.leftOutLifts)
         UserDefaults.standard.set(ActivityLevel.veryActive.rawValue, forKey: keys.analysisActivityLevel)
         UserDefaults.standard.set(GoalCategory.recomposition.rawValue, forKey: keys.analysisPrimaryGoal)
         UserDefaults.standard.set(seed.goalDetail, forKey: keys.analysisGoalDetail)
@@ -424,6 +425,7 @@ struct SettingsProfileView: View {
     @AppStorage(AppSettingsKeys.analysisSleepHours) private var sleepHoursStr = ""
     @AppStorage(AppSettingsKeys.analysisSleepNotes) private var sleepNotes = ""
     @AppStorage(AppSettingsKeys.analysisPainHistory) private var analysisPainHistory = Config.defaultAnalysisPainHistory
+    @AppStorage(AppSettingsKeys.leftOutLifts) private var leftOutLifts = ""
     @AppStorage(AppSettingsKeys.analysisActivityLevel) private var analysisActivityLevel = Config.defaultAnalysisActivityLevel
     @AppStorage(AppSettingsKeys.analysisPrimaryGoal) private var analysisPrimaryGoal = Config.defaultAnalysisPrimaryGoal
     @AppStorage(AppSettingsKeys.analysisGoalDetail) private var analysisGoalDetail = Config.defaultAnalysisGoalDetail
@@ -625,7 +627,13 @@ struct SettingsProfileView: View {
                 }
 
                 settingsField("Pain / Injury Context", text: $analysisPainHistory, axis: .vertical)
-                Text(painNoteEffect)
+                ForEach(leftOutChoices, id: \.self) { lift in
+                    Toggle("Leave out \(lift)", isOn: leftOutBinding(lift))
+                        .font(.subheadline)
+                }
+                Text(leftOutChoices.isEmpty
+                     ? "Name an exact exercise, like \u{201C}skull crushers\u{201D}, and you can leave it out of new weeks."
+                     : "Nothing is left out until you switch it on. It then stays out of new weeks and the Replace list.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -679,23 +687,21 @@ struct SettingsProfileView: View {
         }
     }
 
-    /// What the pain note will do to new weeks, so a lift never disappears without a reason.
-    private var painNoteEffect: String {
-        let named = ClaudeService.shared.namedPainLifts(in: analysisPainHistory)
-        var lines: [String] = []
-        if !named.excluded.isEmpty {
-            lines.append("Left out of new weeks: \(named.excluded.sorted().joined(separator: ", ")).")
-        }
-        if !named.lastResort.isEmpty {
-            lines.append("Used only if nothing else fits: \(named.lastResort.sorted().joined(separator: ", ")).")
-        }
-        if !named.unclear.isEmpty {
-            lines.append("Not left out, because it could mean several exercises: \(named.unclear.sorted().joined(separator: ", ")). Name the exact one.")
-        }
-        guard lines.isEmpty else { return lines.joined(separator: " ") }
-        let isBlank = analysisPainHistory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return (isBlank ? "" : "No painful lift recognized here, so none is left out. ")
-            + "Name a lift that hurts (\u{201C}skull crushers hurt my elbow\u{201D}) and new weeks leave it out. Say \u{201C}occasionally\u{201D} and it becomes a last resort."
+    /// Lifts the note names, plus any already switched off, so a switch never disappears while on.
+    private var leftOutChoices: [String] {
+        let named = ClaudeService.shared.liftsNamed(in: analysisPainHistory)
+        return named + AppSettingsStore.decodeLeftOutLifts(leftOutLifts).filter { !named.contains($0) }
+    }
+
+    private func leftOutBinding(_ lift: String) -> Binding<Bool> {
+        Binding(
+            get: { AppSettingsStore.decodeLeftOutLifts(leftOutLifts).contains(lift) },
+            set: { isOut in
+                var lifts = Set(AppSettingsStore.decodeLeftOutLifts(leftOutLifts))
+                if isOut { lifts.insert(lift) } else { lifts.remove(lift) }
+                leftOutLifts = AppSettingsStore.encodeLeftOutLifts(lifts)
+            }
+        )
     }
 
     @ViewBuilder

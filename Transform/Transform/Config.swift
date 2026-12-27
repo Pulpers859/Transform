@@ -685,6 +685,8 @@ nonisolated enum AppSettingsKeys {
     static let analysisEquipmentAccess = "analysis_profile_equipment_access"
     static let analysisAverageSleep = "analysis_profile_average_sleep"
     static let analysisPainHistory = "analysis_profile_pain_history"
+    /// Exercise names switched off under the pain note, one per line (`AppSettingsStore.leftOutLifts`).
+    static let leftOutLifts = "analysis_profile_left_out_lifts"
     static let analysisActivityLevel = "analysis_profile_activity_level"
     static let analysisPrimaryGoal = "analysis_profile_primary_goal"
     static let analysisLifestyleConstraints = "analysis_profile_lifestyle_constraints"
@@ -1070,6 +1072,19 @@ enum AppSettingsStore {
 
     /// The pain note as it reads now, for planning weeks from an older saved analysis.
     static var currentPainHistory: String { composedMedicalContext() }
+
+    /// Lifts the lifter switched off under the pain note. New weeks and the Replace list skip them.
+    static var leftOutLifts: [String] {
+        decodeLeftOutLifts(defaults.string(forKey: AppSettingsKeys.leftOutLifts) ?? "")
+    }
+
+    static func decodeLeftOutLifts(_ stored: String) -> [String] {
+        stored.split(separator: "\n").map(String.init)
+    }
+
+    static func encodeLeftOutLifts(_ lifts: some Sequence<String>) -> String {
+        Set(lifts).sorted().joined(separator: "\n")
+    }
 
     private static func composedMedicalContext() -> String {
         return string(for: AppSettingsKeys.analysisPainHistory, default: Config.defaultAnalysisPainHistory)
