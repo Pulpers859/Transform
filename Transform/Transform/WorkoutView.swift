@@ -812,7 +812,10 @@ struct WorkoutView: View {
             // Derived once and shared: the prompt history and the validator's structured
             // verdicts read the same decision for the same entry, so building it twice was
             // both wasted work and a chance for the two halves to disagree.
-            let progressionLookup = makeProgressionLookup(performanceLogs: exercisePerformanceLogs, targetWeek: 1)
+            let progressionLookup = makeProgressionLookup(
+                performanceLogs: exercisePerformanceLogs, targetWeek: 1,
+                // Newest first and not yet replaced: the block that just ended.
+                previousBlockDays: programs.first?.days ?? [])
             let performanceHistory = compactPerformanceHistory(from: exerciseWeightEntries, lookup: progressionLookup)
             // A new block: the active program is archived only after this week is saved.
             let history = exerciseHistoryContext(from: programs, planningNewBlock: true)
@@ -1348,7 +1351,8 @@ struct WorkoutView: View {
     }
 
     func makeProgressionLookup(performanceLogs: [ExercisePerformanceLog], targetWeek: Int? = nil,
-                               ratedDays: [WorkoutDay] = []) -> ProgressionLookup {
+                               ratedDays: [WorkoutDay] = [],
+                               previousBlockDays: [WorkoutDay] = []) -> ProgressionLookup {
         // Deload-week sessions are left out wherever a full-week session exists, so the week
         // after a deload is programmed from the last real training week, not the deload
         // (owner, 2026-11-20). See `WorkoutProgressionEngine.progressionHistory`.
@@ -1410,7 +1414,9 @@ struct WorkoutView: View {
             prescribedSetsByKey: prescribedSetsByKey,
             targetWeek: targetWeek,
             sessionRatings: targetWeek.map {
-                WorkoutEffortGovernance.signal(governingWeek: $0, rated: ratedDays.compactMap(\.ratedSessionFeedback))
+                $0 == 1
+                    ? WorkoutEffortGovernance.signal(startingBlockAfter: previousBlockDays.compactMap(\.ratedSessionFeedback))
+                    : WorkoutEffortGovernance.signal(governingWeek: $0, rated: ratedDays.compactMap(\.ratedSessionFeedback))
             } ?? .neutral
         )
     }
@@ -1578,9 +1584,6 @@ struct WorkoutView: View {
         let weight = formatWeight(decision.workingWeight)
         switch decision.kind {
         case .addLoad:
-            if WorkoutProgressionEngine.nextStepIsUnusable(from: decision.workingWeight, exerciseName: entry.exerciseName) {
-                return "maxed out at \(weight) lb and the next step is too big to use — app action: retain \(weight) lb; this does not authorize an exercise substitution"
-            }
             let next = formatWeight(
                 WorkoutProgressionEngine.nextLoad(from: decision.workingWeight, exerciseName: entry.exerciseName)
             )
@@ -1600,8 +1603,11 @@ struct WorkoutView: View {
             let cause = repsSignal == .protectRecovery ? "repeated low RIR" : "last week's session ratings flagged pain or a tough week"
             return "\(cause) at \(weight) lb — app action: retain load for recovery"
         case .addRepsInRange:
+            if decision.isMaxedOut {
+                return "maxed out at \(weight) lb and the next step is too big to use — app action: keep the \(range.low)-\(range.high) range and \(weight) lb; this does not authorize an exercise substitution"
+            }
             if let goal = decision.extendedRepGoal {
-                return "at \(weight) lb the next step up is a big jump — app action: retain \(weight) lb and build past \(range.high) to \(goal) reps a set before increasing load"
+                return "at \(weight) lb the next step up is a big jump — app action: keep the \(range.low)-\(range.high) range and \(weight) lb; the app itself asks the lifter to build past \(range.high) to \(goal) reps a set before increasing load"
             }
             return "inside the \(range.low)-\(range.high) rep target at \(weight) lb — app action: progress within the existing rep range before increasing load"
         }

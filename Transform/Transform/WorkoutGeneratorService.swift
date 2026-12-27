@@ -211,6 +211,7 @@ extension ClaudeService {
 
     func generateWeekOne(from savedAnalysis: BodyAnalysisResult, performanceHistory: String? = nil, skipHistory: String? = nil, exerciseHistory: ExerciseHistoryContext? = nil, progressionVerdicts: [ExerciseProgressionVerdict] = [], currentPainHistory: String? = nil) async throws -> WorkoutProgramGenerationResult {
         let analysisResult = currentPainHistory.map { savedAnalysis.withPainHistory($0) } ?? savedAnalysis
+        let painNote = currentPainHistory ?? savedAnalysis.inputContext?.profile.painHistory ?? ""
         WorkoutGenerationDiagnostics.markStage("building week 1 analysis context")
         let analysisSummary = analysisContext(from: analysisResult)
         let trainingIntent = trainingIntentPlan(from: analysisResult)
@@ -220,7 +221,7 @@ extension ClaudeService {
             trainingIntent: trainingIntent,
             weekNumber: 1,
             previousWeekDays: nil,
-            exerciseHistory: self.exerciseHistory(exerciseHistory, addingPainNamedIn: analysisResult)
+            exerciseHistory: self.exerciseHistory(exerciseHistory, addingPainNamedIn: painNote)
         )
         let blueprint = exercisePlan.blueprint
         let exerciseMenus = exercisePlan.menus
@@ -527,6 +528,8 @@ extension ClaudeService {
         let decodedAnalysis = analysisDecode.analysis.map { saved in
             currentPainHistory.map { saved.withPainHistory($0) } ?? saved
         }
+        // Read directly as well: an old analysis saved without its context cannot carry the note.
+        let painNote = currentPainHistory ?? decodedAnalysis?.inputContext?.profile.painHistory ?? ""
         let baseAnalysisSummary = decodedAnalysis.map(analysisContext(from:)) ?? analysisContext(from: analysisJSON)
         let analysisSummary = analysisDecode.warning.map {
             "\(baseAnalysisSummary)\nDecoding note: \($0)"
@@ -542,9 +545,7 @@ extension ClaudeService {
             // let a partial decode (1-6 days) drive accessory variation cycling while both
             // of those layers were told there was no previous week at all.
             previousWeekDays: hasValidPreviousWeek ? previousWeekDays : nil,
-            exerciseHistory: decodedAnalysis.map {
-                self.exerciseHistory(exerciseHistory, addingPainNamedIn: $0)
-            } ?? exerciseHistory
+            exerciseHistory: self.exerciseHistory(exerciseHistory, addingPainNamedIn: painNote)
         )
         let blueprint = exercisePlan.blueprint
         let exerciseMenus = exercisePlan.menus

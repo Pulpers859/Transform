@@ -14,7 +14,15 @@ struct ExerciseReplacementView: View {
     @State private var errorMessage: String?
 
     private var candidates: [String] {
-        ExerciseReplacement.candidates(for: exercise, avoidedKeys: ExercisePainReview.activeKeys(from: programs))
+        ExerciseReplacement.candidates(for: exercise, avoidedKeys: avoidedKeys)
+    }
+
+    /// Marked painful in the app, or named as painful in the Settings pain note. A swap must not
+    /// offer back a lift that new weeks leave out.
+    private var avoidedKeys: Set<String> {
+        ExercisePainReview.activeKeys(from: programs).union(
+            ClaudeService.shared.namedPainLifts(in: AppSettingsStore.currentPainHistory)
+                .excluded.map(ExerciseWeightEntry.canonicalLookupKey))
     }
 
     /// Alternatives without a note first, then the ones that are harder or work different primary areas.
@@ -51,7 +59,7 @@ struct ExerciseReplacementView: View {
                 Section("Choose an available alternative") {
                     if candidates.isEmpty {
                         Text(ExerciseReplacement.emptyCandidateExplanation(for: exercise,
-                            avoidedKeys: ExercisePainReview.activeKeys(from: programs)))
+                            avoidedKeys: avoidedKeys))
                     }
                     ForEach(orderedCandidates) { candidate in
                         let name = candidate.name

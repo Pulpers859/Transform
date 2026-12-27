@@ -56,6 +56,9 @@ struct WorkoutProgressionDecision: Equatable {
     /// (`WorkoutProgressionEngine.repGoalBeforeAddingLoad`). nil when the top of the range is the
     /// goal, which is the usual case.
     var extendedRepGoal: Int? = nil
+    /// The reps earned more load, but the lightest step up is unusable (5 lb dumbbells to 10). The
+    /// verdict is then not `.addLoad`: nothing downstream may tell the lifter to add weight.
+    var isMaxedOut = false
     let usedPerSetEvidence: Bool
     let effortSignal: WorkoutExerciseEffortSignal
 }
@@ -189,6 +192,9 @@ enum WorkoutProgressionEngine {
                 repGoalBeforeAddingLoad(repRange: repRange, workingWeight: weight, exerciseName: $0)
             } ?? repRange.high
         }
+        func stepIsUnusable(at weight: Double) -> Bool {
+            exerciseName.map { nextStepIsUnusable(from: weight, exerciseName: $0) } ?? false
+        }
         if let workingWeight = analysis.workingWeight, !analysis.workingSets.isEmpty {
             let reps = analysis.workingSets.map(\.reps)
             let minimumReps = reps.min()
@@ -229,13 +235,14 @@ enum WorkoutProgressionEngine {
             //
             // Recovery protection cannot outrank this. Both say "back off", but only this
             // one names the load, and holding a load that is too heavy is not protection.
+            let isMaxedOut = repKind == .addLoad && stepIsUnusable(at: workingWeight)
             let kind: ClaudeService.ProgressionVerdictKind
             if repKind == .holdBelowRange && belowFloorStreak >= 2 {
                 kind = .reduceLoad
             } else if effortSignal == .protectRecovery && repKind != .holdBelowRange {
                 kind = .holdForRecovery
             } else {
-                kind = repKind
+                kind = isMaxedOut ? .addRepsInRange : repKind
             }
 
             return WorkoutProgressionDecision(
@@ -250,6 +257,7 @@ enum WorkoutProgressionEngine {
                 judgedSetCount: judged.reps.count,
                 lowestJudgedReps: lowestJudgedReps,
                 extendedRepGoal: goal > repRange.high ? goal : nil,
+                isMaxedOut: isMaxedOut,
                 usedPerSetEvidence: true,
                 effortSignal: effortSignal
             )
@@ -262,8 +270,9 @@ enum WorkoutProgressionEngine {
 
         let goal = repGoal(at: summaryWeight)
         let kind: ClaudeService.ProgressionVerdictKind
+        let isMaxedOut = summaryReps >= goal && stepIsUnusable(at: summaryWeight)
         if summaryReps >= goal {
-            kind = .addLoad
+            kind = isMaxedOut ? .addRepsInRange : .addLoad
         } else if summaryReps < repRange.low {
             kind = .holdBelowRange
         } else {
@@ -283,6 +292,7 @@ enum WorkoutProgressionEngine {
             // so this path can never reach `.reduceLoad`.
             belowFloorStreak: 0,
             extendedRepGoal: goal > repRange.high ? goal : nil,
+            isMaxedOut: isMaxedOut,
             usedPerSetEvidence: false,
             effortSignal: .insufficientEvidence
         )
@@ -580,7 +590,6 @@ enum WorkoutProgressionEngine {
         guard !isBodyweightEquivalent(decision.workingWeight) else { return nil }
         switch decision.kind {
         case .addLoad:
-            guard !nextStepIsUnusable(from: decision.workingWeight, exerciseName: exerciseName) else { return nil }
             return nextLoad(from: decision.workingWeight, exerciseName: exerciseName)
         case .reduceLoad:
             let reduced = reducedLoad(from: decision.workingWeight, exerciseName: exerciseName)

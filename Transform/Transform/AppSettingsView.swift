@@ -689,6 +689,9 @@ struct SettingsProfileView: View {
         if !named.lastResort.isEmpty {
             lines.append("Used only if nothing else fits: \(named.lastResort.sorted().joined(separator: ", ")).")
         }
+        if !named.unclear.isEmpty {
+            lines.append("Not left out, because it could mean several exercises: \(named.unclear.sorted().joined(separator: ", ")). Name the exact one.")
+        }
         guard lines.isEmpty else { return lines.joined(separator: " ") }
         let isBlank = analysisPainHistory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return (isBlank ? "" : "No painful lift recognized here, so none is left out. ")

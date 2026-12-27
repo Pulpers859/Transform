@@ -73,7 +73,7 @@ enum PlanningPersonaFixtures {
         return (1...weeks).map { week in
             let plan = service.preSelectedExercisePlan(
                 for: service.programBlueprint(for: intent, weekNumber: week), trainingIntent: intent, weekNumber: week,
-                previousWeekDays: previous, exerciseHistory: service.exerciseHistory(history, addingPainNamedIn: result))
+                previousWeekDays: previous, exerciseHistory: service.exerciseHistory(history, addingPainNamedIn: lifter.painHistory))
             let days = plan.menus.indices.map { index in
                 WorkoutDayResponse(
                     dayNumber: (week - 1) * 7 + index + 1,

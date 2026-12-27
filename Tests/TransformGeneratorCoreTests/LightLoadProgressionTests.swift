@@ -81,7 +81,11 @@ final class LightLoadProgressionTests: XCTestCase {
         XCTAssertTrue(WorkoutProgressionEngine.nextStepIsUnusable(from: 5, exerciseName: raise))
         XCTAssertFalse(WorkoutProgressionEngine.nextStepIsUnusable(from: 10, exerciseName: raise))
         let maxed = try decision(5, [25, 25, 25], name: raise)
-        XCTAssertEqual(maxed.kind, .addLoad)
+        XCTAssertEqual(maxed.kind, .addRepsInRange, "no part of the app may say add load here")
+        XCTAssertTrue(maxed.isMaxedOut)
+        XCTAssertFalse(try decision(5, [20, 20, 20], name: raise).isMaxedOut)
+        XCTAssertFalse(try decision(15, [20, 20, 20], name: raise).isMaxedOut)
+        XCTAssertEqual(try decision(5, [25, 25, 25], name: raise, signal: .protectRecovery).kind, .holdForRecovery)
         XCTAssertNil(WorkoutProgressionEngine.startingLoad(for: maxed, exerciseName: raise))
     }
 

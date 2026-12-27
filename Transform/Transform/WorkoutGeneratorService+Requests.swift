@@ -874,10 +874,11 @@ extension ClaudeService {
         //
         //   week 1 -> week 2   +5% to +9% total sets
         //   week 2 -> week 3   0% to +2%   (identical for three of the five)
-        //   week 3 -> week 4   -12% to -27%, and 3 to 9 fewer exercises, not one
+        //   week 3 -> week 4   -36% to -45%, and 2 to 9 fewer exercises, not one (two sets a lift,
+        //                      re-measured 2026-12-27 on b5468e5)
         //
         // The gap is not a bug in either place: `phasePrescriptionsByWeek` really does step
-        // per-exercise sets 3.25 -> 4.0 -> 4.25 -> 2.75 on average, and the weekly, per-session
+        // per-exercise sets 3.25 -> 4.0 -> 4.25 -> 2.0 on average, and the weekly, per-session
         // and fatigue caps then clamp most of that back out. Week 3 also intensifies through
         // its REP ranges rather than its set count — anchors move 6-10 to 5-8 — which is why a
         // flat week 2 to week 3 in total sets is a real accumulation block and not a stalled

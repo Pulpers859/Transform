@@ -214,4 +214,21 @@ final class SessionRatingHoldTests: XCTestCase {
         let text = WorkoutEffortGovernance.guidance(forWeek: week([3]) + [hard, hard, hard, hard])
         XCTAssertFalse(text.contains("without pain"), text)
     }
+
+    // MARK: - The next block's first week
+
+    /// 5/5 in the hard week 3, a deload, then a new block: the first week used to say "add load".
+    func testSeverePainAtTheEndOfABlockHoldsTheNextBlocksFirstWeek() {
+        func block(_ weeks: [Int: [Int]]) -> [(week: Int, dayNumber: Int, feedback: WorkoutSessionFeedbackSnapshot)] {
+            weeks.flatMap { number, pains in
+                week(pains).enumerated().map { (week: number, dayNumber: (number - 1) * 7 + $0.offset + 1, feedback: $0.element) }
+            }
+        }
+        XCTAssertEqual(WorkoutEffortGovernance.signal(startingBlockAfter: block([2: [0, 0], 3: [0, 5]])), .protectRecovery)
+        XCTAssertEqual(WorkoutEffortGovernance.signal(startingBlockAfter: block([3: [0, 0], 4: [4]])), .protectRecovery)
+        // A later week without it releases the hold; moderate pain and no ratings never start one.
+        XCTAssertEqual(WorkoutEffortGovernance.signal(startingBlockAfter: block([3: [5, 5], 4: [1, 0]])), .neutral)
+        XCTAssertEqual(WorkoutEffortGovernance.signal(startingBlockAfter: block([4: [3, 3, 3]])), .neutral)
+        XCTAssertEqual(WorkoutEffortGovernance.signal(startingBlockAfter: []), .neutral)
+    }
 }

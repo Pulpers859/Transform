@@ -1558,23 +1558,13 @@ extension ClaudeService {
             ]
         )
         // Everyday words the elbow, back and knee list already had, plus "cranky", which the app's
-        // own check-in example uses. Read only from sentences that do not deny the problem, since
-        // "dips don't hurt my shoulder" is the opposite of a report.
+        // own check-in example uses. They must sit in the same clause as the shoulder and not be
+        // denied there: "elbow hurts on skull crushers, shoulders are fine" is not a shoulder report.
         //
         // Checked last and only for a report that names the shoulder: this runs inside the
         // catalogue's sort comparators, once per exercise per comparison.
         guard namesTheJoint else { return false }
-        if namesAProblem { return true }
-        return normalized
-            .components(separatedBy: CharacterSet(charactersIn: ".;!?\n\r"))
-            .contains { sentence in
-                containsAny(sentence, keywords: ["shoulder", "deltoid", "delt"])
-                    && containsAny(sentence, keywords: ["hurt", "cranky", "tweak", "strain", "sprain", "aggravat", "pinch"])
-                    && !containsPriorityPhrase(in: sentence, keywords: [
-                        "no", "not", "never", "don t", "doesn t", "didn t", "dont", "doesnt", "didnt",
-                        "constrained", "restrained"
-                    ])
-            }
+        return namesAProblem || Self.painNoteBlames(areaPrefixes: ["shoulder", "delt"], in: normalized)
     }
 
     // MARK: - Week-over-Week Plan Diff

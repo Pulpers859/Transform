@@ -518,6 +518,20 @@ struct WorkoutDayDetailView: View {
         return durationPrefix + body
     }
 
+    /// The previous block's last ratings, for week 1 only. The same rule generation applies
+    /// (`makeProgressionLookup`), so the card and the AI's instructions agree.
+    private var previousBlockRatings: WorkoutEffortGovernance.Signal {
+        guard day.weekNumber == 1, let program = day.program else { return .neutral }
+        let started = program.createdDate
+        var earlier = FetchDescriptor<WorkoutProgram>(
+            predicate: #Predicate { $0.createdDate < started },
+            sortBy: [SortDescriptor(\.createdDate, order: .reverse)])
+        earlier.fetchLimit = 1
+        let previous = (try? modelContext.fetch(earlier))?.first
+        return WorkoutEffortGovernance.signal(
+            startingBlockAfter: (previous?.days ?? []).compactMap(\.ratedSessionFeedback))
+    }
+
     // MARK: - Exercise List
 
     var exerciseList: some View {
@@ -526,6 +540,7 @@ struct WorkoutDayDetailView: View {
         // every performance log in the database once per exercise — see the property's own
         // note for why that was the expensive way to answer a per-exercise question.
         let historyByKey = performanceSnapshotsByKey
+        let startingRatings = previousBlockRatings
 
         return VStack(alignment: .leading, spacing: 10) {
             TFSectionLabel(text: "Exercises")
@@ -557,6 +572,7 @@ struct WorkoutDayDetailView: View {
                         ExerciseWeightEntry.canonicalLookupKey(exercise.exerciseName)
                     ] ?? [],
                     previousPrescription: previousPrescription(for: exercise),
+                    previousBlockRatings: startingRatings,
                     isExpanded: expandedExerciseIDs.contains(exercise.persistentModelID),
                     onToggle: { toggleExercise(exercise) },
                     onToggleExpanded: { toggleExpanded(exercise) },
@@ -1019,6 +1035,9 @@ struct ExerciseCard: View {
     /// programming — change a lift from 12-15 to 15-20 and last month's good 14-rep sets
     /// retroactively become failures. This is that session's own answer.
     let previousPrescription: RecordedPrescription
+    /// What the previous block's last ratings do to this block's first week
+    /// (`WorkoutEffortGovernance.signal(startingBlockAfter:)`); read only in week 1.
+    var previousBlockRatings: WorkoutEffortGovernance.Signal = .neutral
     /// Whether this card is open. Ownership lives in the parent so the default (only the
     /// current lift open) can reason across exercises; the card just renders the state.
     let isExpanded: Bool
@@ -1093,6 +1112,7 @@ struct ExerciseCard: View {
         guard let day = exercise.day, let program = day.program else { return .neutral }
         let target = day.weekNumber + (sessionSetLogs.isEmpty ? 0 : 1)
         guard target <= program.maxWeeks else { return .neutral }
+        if target == 1 { return previousBlockRatings }
         return WorkoutEffortGovernance.signal(governingWeek: target,
                                               rated: program.days.compactMap(\.ratedSessionFeedback))
     }
@@ -3624,13 +3644,6 @@ struct ProgressionSuggestion {
         let setSlots = max(judgedSlots, decision.workingSetCount)
         switch decision.kind {
         case .addLoad:
-            if WorkoutProgressionEngine.nextStepIsUnusable(from: decision.workingWeight, exerciseName: exerciseName) {
-                return ProgressionSuggestion(
-                    icon: "arrow.right.circle.fill",
-                    text: WorkoutProgressionEngine.unusableStepCue(weight: decision.workingWeight),
-                    color: TFColor.info
-                )
-            }
             if decision.workingSetCount > 0 && decision.ceilingSetCount < setSlots {
                 return ProgressionSuggestion(
                     icon: "arrow.up.circle.fill",
@@ -3703,6 +3716,13 @@ struct ProgressionSuggestion {
                 color: TFColor.warning
             )
         case .addRepsInRange:
+            if decision.isMaxedOut {
+                return ProgressionSuggestion(
+                    icon: "arrow.right.circle.fill",
+                    text: WorkoutProgressionEngine.unusableStepCue(weight: decision.workingWeight),
+                    color: TFColor.info
+                )
+            }
             let majority = max(1, Int(ceil(Double(judgedSlots) * 0.67)))
             // Not every judged set was done at the working load: some were lighter, or are not
             // logged yet. State the whole target, which stays the same set after set until every

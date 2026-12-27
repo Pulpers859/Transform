@@ -137,6 +137,16 @@ enum WorkoutEffortGovernance {
         return signal(from: week) == .progressionHeadroom ? .progressionHeadroom : .neutral
     }
 
+    /// What the previous block's ratings do to a new block's FIRST week.
+    ///
+    /// A new block otherwise starts on its own ratings, so a 5/5 in the hard week 3 was followed by
+    /// a deload and then "add load" on the same joint. Only severe pain carries over, and only when
+    /// it is the latest thing the lifter reported: a later rated week without it releases the hold.
+    static func signal(startingBlockAfter rated: [(week: Int, dayNumber: Int, feedback: WorkoutSessionFeedbackSnapshot)]) -> Signal {
+        guard let latest = rated.map(\.week).max() else { return .neutral }
+        return hasSeverePain(rated.filter { $0.week == latest }.map(\.feedback)) ? .protectRecovery : .neutral
+    }
+
     /// Either source protecting means protect. Neutral and headroom ratings change nothing: the
     /// app already adds reps before weight, so headroom needs no extra rule.
     static func mergedEffortSignal(_ repsSignal: WorkoutExerciseEffortSignal, sessionRatings: Signal) -> WorkoutExerciseEffortSignal {
@@ -175,7 +185,7 @@ enum WorkoutEffortGovernance {
         return [weights, painAdvice].compactMap { $0 }.joined(separator: " ")
     }
 
-    static let painAdvice = "You rated joint pain 3 or higher this week. If one exercise caused it, name it in Settings under Pain / Injury Context and new weeks will leave it out."
+    static let painAdvice = "You rated joint pain 3 or higher this week. If one exercise caused it, name it in Settings under Pain / Injury Context. Settings then shows what new weeks will leave out."
 
     /// A rep-range or set-count change can translate the load. In a protected week it may come
     /// down but not go up (consult 2026-11-24, RATE-001 follow-up).
