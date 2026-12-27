@@ -446,7 +446,7 @@ enum WorkoutProgressionEngine {
         // At least 5% off, then DOWN to a rung. From a rung that is always one full step or more;
         // from an in-between weight it is the nearest rung that is a real reduction (12.5 lb
         // dumbbells drop to 10, not to 5 as subtracting a whole step first did).
-        let cappedDrop = min(max(weight * 0.05, step), isDumbbell ? 15.0 : 10.0)
+        let cappedDrop = min(weight * 0.05, isDumbbell ? 15.0 : 10.0)
         // DOWN, never nearest. Rounding a reduce-load cue up would hand back part of the drop
         // the lifter is being told to take, on the one verdict that fires because the current
         // load is already too heavy.
@@ -516,7 +516,7 @@ enum WorkoutProgressionEngine {
         // (12 to 12.5 on a cable), so that case falls through to the ordinary step.
         let nearestRung = (weight / step).rounded() * step
         let rungAbove = (weight / step).rounded(.up) * step
-        if abs(nearestRung - weight) > 1_000, rungAbove - weight >= step * 0.4 {
+        if abs(nearestRung - weight) > 0.01, rungAbove - weight >= step * 0.4 {
             return rungAbove
         }
         let rawJump = max(weight * 0.025, step)
@@ -559,7 +559,7 @@ enum WorkoutProgressionEngine {
     /// more than `highestExtendedReps`.
     static func repGoalBeforeAddingLoad(repRange: RepRange, workingWeight: Double, exerciseName: String) -> Int {
         guard let step = nextStepFraction(from: workingWeight, exerciseName: exerciseName),
-              step > 1_000 else { return repRange.high }
+              step > bigStepFraction + 0.0001 else { return repRange.high }
         func repsToLand(on floor: Int) -> Double {
             30 * ((1 + step) * (1 + Double(floor + 1) / 30) - 1) - 1
         }
@@ -570,14 +570,14 @@ enum WorkoutProgressionEngine {
     /// True when the lightest available step up is more than half again the load (5 lb dumbbells
     /// to 10). The honest cue is a smaller step or another version, not a number.
     static func nextStepIsUnusable(from weight: Double, exerciseName: String) -> Bool {
-        (nextStepFraction(from: weight, exerciseName: exerciseName) ?? 0) > 1_000
+        (nextStepFraction(from: weight, exerciseName: exerciseName) ?? 0) > unusableStepFraction + 0.0001
     }
 
     /// The load to put in the weight box for a session that has not started, when the verdict
     /// names one. nil means "last time's weight", which the caller already has. Without this the
     /// card said "Try 105 lb" above a box holding 100.
     static func startingLoad(for decision: WorkoutProgressionDecision, exerciseName: String) -> Double? {
-        guard decision.workingWeight < 0 else { return nil }
+        guard !isBodyweightEquivalent(decision.workingWeight) else { return nil }
         switch decision.kind {
         case .addLoad:
             guard !nextStepIsUnusable(from: decision.workingWeight, exerciseName: exerciseName) else { return nil }

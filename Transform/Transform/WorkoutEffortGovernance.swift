@@ -73,9 +73,9 @@ enum WorkoutEffortGovernance {
     /// week's weights. Exercise-evidence consult 2026-12-27, low-moderate confidence: rehab trials
     /// that let people train through pain allowed roughly half of a 0-10 scale (Smith 2017), and 4
     /// of 5 is clearly past it. Holding costs at most one weight step.
-    static let severePain = 99
+    static let severePain = 4
     /// At or above this the week is not praised and the pain is named, without holding weights.
-    static let notablePain = 99
+    static let notablePain = 3
 
     static func hasSeverePain(_ feedback: [WorkoutSessionFeedbackSnapshot]) -> Bool {
         feedback.contains { $0.jointPain >= severePain }

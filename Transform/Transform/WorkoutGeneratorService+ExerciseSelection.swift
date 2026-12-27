@@ -976,7 +976,7 @@ extension ClaudeService {
     /// (DEL-001), so a main lift's usual three-set floor does not apply there.
     func minimumSetFloor(for exercise: WorkoutExerciseResponse, weekNumber: Int) -> Int {
         let floor = minimumSetFloor(for: exercise)
-        return weekNumber < 0 ? min(floor, 2) : floor
+        return MesocyclePhase.isDeloadWeek(weekNumber) ? min(floor, 2) : floor
     }
 
     /// The deload's own priority targets, from the menu it actually planned.
@@ -999,7 +999,7 @@ extension ClaudeService {
                 }
             }
             func deloadTarget(_ loading: Double, delivered: Double) -> Double {
-                min(loading, max(loading, delivered))
+                min(loading, max(loading * 0.5, delivered))
             }
             return BlueprintPriorityAllocation(
                 area: allocation.area,
@@ -1028,7 +1028,7 @@ extension ClaudeService {
             injuryRiskFocus: blueprint.injuryRiskFocus,
             programmingNotes: blueprint.programmingNotes,
             calibration: blueprint.calibration,
-            isDeloadDose: false
+            isDeloadDose: true
         )
     }
 
@@ -1082,8 +1082,7 @@ extension ClaudeService {
                     && reportedShoulderPainImplicates(exerciseName: item.name, muscleTarget: item.target,
                                                       injuryRiskFocus: selectionContext.injuryRiskFocus)
             }
-            _ = isRiskyAndReported
-            return catalog
+            return catalog.filter { !isRiskyAndReported($0) } + catalog.filter(isRiskyAndReported)
         }
 
         return catalog
@@ -1565,14 +1564,13 @@ extension ClaudeService {
             .components(separatedBy: CharacterSet(charactersIn: ".;!?\n\r"))
             .contains { sentence in
                 containsAny(sentence, keywords: ["shoulder", "deltoid", "delt"])
-                    && containsAny(sentence, keywords: ["hurt", "cranky", "tweak", "strain", "sprain", "aggravat"])
+                    && containsAny(sentence, keywords: ["hurt", "cranky", "tweak", "strain", "sprain", "aggravat", "pinch"])
                     && !containsPriorityPhrase(in: sentence, keywords: [
                         "no", "not", "never", "don t", "doesn t", "didn t", "dont", "doesnt", "didnt",
                         "constrained", "restrained"
                     ])
             }
-        _ = saysItPlainly
-        return namesTheJoint && namesAProblem
+        return namesTheJoint && (namesAProblem || saysItPlainly)
     }
 
     // MARK: - Week-over-Week Plan Diff
@@ -3821,7 +3819,7 @@ extension ClaudeService {
             // Preserve the existing any-priority allowance; reservation's capacity bound
             // remains allocation-specific. They must not be conflated in this extraction.
             // Not in the deload: the four-set allowance is what kept priorities at full volume there.
-            let setCeiling = isPrimePriorityExercise
+            let setCeiling = isPrimePriorityExercise && !MesocyclePhase.isDeloadWeek(weekNumber)
                 ? max(roleDefault, 4) : roleDefault
             guard exercise.prescribedSets < setCeiling else {
                 return .init(kind: .role, subject: exercise.exerciseName,
@@ -4482,7 +4480,7 @@ extension ClaudeService {
         let lastBlockDays = history?.recentBlockDaysByStyle.first
         if let previousWeekDay {
             // Weeks 2-4 never swap; with no matching day last week there is nothing to hold.
-            guard !previousWeekDay.isEmpty, lastBlockDays != nil else { return nil }
+            guard !previousWeekDay.isEmpty, isDeload || lastBlockDays != nil else { return nil }
             return BlockRotationInput(
                 lineup: previousWeekDay.map { BlockExercise(name: $0.exerciseName, target: $0.muscleTarget) }
                     .filter { !reportedShoulderPainImplicates(exerciseName: $0.name, muscleTarget: $0.target,

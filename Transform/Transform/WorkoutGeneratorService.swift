@@ -99,7 +99,7 @@ extension ClaudeService {
             // Deload: two sets of everything, at the block's own rep ranges, RIR 3. Three sets a lift
             // left every High priority at its full 12 weekly sets in the deload (council review
             // 2026-12-27, measured over five simulated lifters). DeloadDoseTests pins the result.
-            4: EvidencePhasePrescription(anchorSets: 3, secondarySets: 3, accessorySets: 3, coreSets: 2, anchorRepRange: "6-10", secondaryRepRange: "8-12", accessoryRepRange: "10-14", coreRepRange: "10-15")
+            4: EvidencePhasePrescription(anchorSets: 2, secondarySets: 2, accessorySets: 2, coreSets: 2, anchorRepRange: "6-10", secondaryRepRange: "8-12", accessoryRepRange: "10-14", coreRepRange: "10-15")
         ],
         // EvidenceProfile.md REST-001 [confidence: low-moderate]
         restSecondsByRole: [

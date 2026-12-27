@@ -55,6 +55,7 @@ final class NamedPainLiftTests: XCTestCase {
             "No pain on rows", "Dips don't bother it", "Dips don\u{2019}t bother it", "Skull crushers are pain-free",
             "Skull crushers never hurt", "Skull crushers used to hurt my elbow",
             "Elbow pain on skull crushers resolved last year",
+            "I had knee pain but squats feel great now", "Squats feel great, knee pain gone",
             // Ordinary soreness is not joint pain.
             "Hamstrings sore from Romanian deadlifts", "Legs sore after back squats", "Shoulders sore from lateral raises"
         ] {
@@ -66,6 +67,7 @@ final class NamedPainLiftTests: XCTestCase {
     func testTheAlternativeInTheSameSentenceIsSpared() {
         for note in [
             "Skull crushers hurt but rope pushdowns are fine",
+            "No pain on rope pushdowns but skull crushers hurt",
             "Skull crushers hurt my elbow, so I use rope pushdowns",
             "Skull crushers hurt my elbow, no pain on rope pushdowns",
             "Skull crushers hurt; use rope pushdowns instead"

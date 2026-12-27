@@ -77,10 +77,11 @@ extension ClaudeService {
             .components(separatedBy: CharacterSet(charactersIn: ".;!?\n\r"))
         for sentence in sentences {
             // One clean complaint reads as a whole ("On skull crushers, my elbow hurts"). A
-            // sentence that also denies something or names an alternative is read clause by
-            // clause, so "skull crushers hurt but pushdowns are fine" spares the pushdowns.
+            // sentence that also denies something, turns ("but"), or names an alternative is read
+            // clause by clause, so "I had knee pain but squats feel great" spares the squats.
             let whole = priorityTextTokens(sentence)
-            let clauses = Self.deniesOrRedirects(whole) ? painClauses(of: sentence) : [whole]
+            let turns = !Self.contrastWords.isDisjoint(with: whole)
+            let clauses = turns || Self.deniesOrRedirects(whole) ? painClauses(of: sentence) : [whole]
             for tokens in clauses {
                 guard Self.reportsPain(tokens), !Self.deniesOrRedirects(tokens) else { continue }
                 let lifts = liftsNamed(in: tokens)
@@ -93,11 +94,11 @@ extension ClaudeService {
             }
         }
         result.lastResort.subtract(result.excluded)
-        return NamedPainLifts()
+        return result
     }
 
     private func painClauses(of sentence: String) -> [[String]] {
-        let breaks: Set<String> = ["but", "however", "though", "although", "while", "whereas", "so", "yet", "except"]
+        let breaks = Self.contrastWords.union(["while", "so", "yet"])
         return sentence.components(separatedBy: ",").flatMap { part -> [[String]] in
             var clauses: [[String]] = [[]]
             for token in priorityTextTokens(part) {
@@ -193,6 +194,8 @@ extension ClaudeService {
 
     // MARK: - Words
 
+    private static let contrastWords: Set<String> = ["but", "however", "though", "although", "whereas", "except", "unless"]
+
     private static func reportsPain(_ tokens: [String]) -> Bool {
         let stems = ["pain", "hurt", "discomfort", "aggravat", "irritat", "flare", "tweak", "cranky",
                      "bother", "pinch", "injur", "twinge", "nagging"]
@@ -215,7 +218,7 @@ extension ClaudeService {
         }
         let markers: Set<String> = [
             "no", "not", "don", "dont", "doesn", "doesnt", "didn", "didnt", "isn", "isnt", "aren", "arent",
-            "never", "without", "painless", "fine", "ok", "okay",
+            "never", "without", "painless", "fine", "ok", "okay", "great", "better",
             "resolved", "healed", "gone", "recovered", "previously", "former", "formerly",
             "instead", "use", "using", "prefer", "favor", "favour", "swap", "swapped", "replace",
             "replaced", "switch", "switched", "substitute", "substituted", "choose", "rather"

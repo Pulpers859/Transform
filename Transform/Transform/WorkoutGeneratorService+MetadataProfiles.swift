@@ -1013,7 +1013,7 @@ extension ClaudeService {
             ]
         }
         // Plural tolerant: "knees hurt on squats" and "both elbows" named no joint before.
-        guard containsPriorityPhrase(in: reported, keywords: jointPhrases) else { return false }
+        guard containsPluralTolerantPriorityPhrase(in: reported, keywords: jointPhrases) else { return false }
 
         return containsAny(
             reported,

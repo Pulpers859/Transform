@@ -689,9 +689,10 @@ struct SettingsProfileView: View {
         if !named.lastResort.isEmpty {
             lines.append("Used only if nothing else fits: \(named.lastResort.sorted().joined(separator: ", ")).")
         }
-        return lines.isEmpty
-            ? "Name a lift that hurts (\u{201C}skull crushers hurt my elbow\u{201D}) and new weeks leave it out. Say \u{201C}occasionally\u{201D} and it becomes a last resort."
-            : lines.joined(separator: " ")
+        guard lines.isEmpty else { return lines.joined(separator: " ") }
+        let isBlank = analysisPainHistory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return (isBlank ? "" : "No painful lift recognized here, so none is left out. ")
+            + "Name a lift that hurts (\u{201C}skull crushers hurt my elbow\u{201D}) and new weeks leave it out. Say \u{201C}occasionally\u{201D} and it becomes a last resort."
     }
 
     @ViewBuilder
