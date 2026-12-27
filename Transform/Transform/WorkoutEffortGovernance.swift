@@ -185,7 +185,7 @@ enum WorkoutEffortGovernance {
         return [weights, painAdvice].compactMap { $0 }.joined(separator: " ")
     }
 
-    static let painAdvice = "You rated joint pain 3 or higher this week. If one exercise caused it, name it in Settings under Pain / Injury Context. Settings then shows what new weeks will leave out."
+    static let painAdvice = "You rated joint pain 3 or higher this week. If one exercise caused it, name it in Settings under Pain / Injury Context, then turn on its Leave out switch."
 
     /// A rep-range or set-count change can translate the load. In a protected week it may come
     /// down but not go up (consult 2026-11-24, RATE-001 follow-up).

@@ -255,7 +255,7 @@ enum ExerciseReplacement {
         let counts = "[R2: compatible=\(compatibleNames.count), after-day-filter=\(unoccupied.count), after-pain-filter=\(available.count)]"
         if compatibleNames.isEmpty { return "The library has no alternative meeting this exercise's current matching rules. \(counts)" }
         if unoccupied.isEmpty { return "Matching alternatives are already on this day or belong to protected replacement history. \(counts)" }
-        if available.isEmpty { return "The remaining matching alternatives are excluded by recorded pain restrictions. Review them in Exercise Preferences only if their status has changed. \(counts)" }
+        if available.isEmpty { return "The remaining matching alternatives are left out because of pain. If that has changed, review them in Exercise Preferences or under Pain / Injury Context in Settings. \(counts)" }
         return "Alternatives were found, but the list did not display them. Close and reopen this picker. \(counts)"
     }
 

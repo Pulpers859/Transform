@@ -95,14 +95,19 @@ extension ClaudeService {
         add("smith bench", ["Smith Machine Bench Press"])
         add("shoulder press", ["Machine Shoulder Press", "Seated Dumbbell Shoulder Press", "Dumbbell Shoulder Press"])
         add("skullcrusher", ["EZ-Bar Skull Crusher"])
+        add("ohp", ["Barbell Overhead Press"])
+        add("t bar row", ["Chest-Supported T-Bar Row"])
         for word in ["pushdown", "pressdown", "tricep pushdown", "triceps pushdown", "triceps pressdown"] {
             add(word, pressdowns)
         }
         // Family words short enough to offer whole.
+        let otherSpellings = ["lateral raise": ["lat raise", "side raise"], "leg curl": ["hamstring curl"],
+                              "triceps extension": ["tricep extension"], "fly": ["flies"]]
         for family in ["lateral raise", "calf raise", "leg raise", "leg curl", "preacher curl", "hammer curl",
-                       "upright row", "cable row", "pulldown", "fly", "shrug", "kickback", "pullover"] {
+                       "triceps extension", "upright row", "cable row", "pulldown", "fly", "shrug", "kickback", "pullover"] {
             let members = names.filter { " \(PainWords.tokens($0).joined(separator: " ")) ".contains(" \(family) ") }
-            if !members.isEmpty { add(family, members) }
+            guard !members.isEmpty else { continue }
+            for spelling in [family] + (otherSpellings[family] ?? []) { add(spelling, members) }
         }
         // Nicknames last: "leg curls" should offer all three, not the one its nickname points to.
         for (alias, name) in exerciseNameAliasCache.sorted(by: { $0.key < $1.key }) where names.contains(name) {
@@ -120,13 +125,20 @@ extension ClaudeService {
     /// hurts on skull crushers, shoulders are fine" is not a shoulder report. A wrong yes only makes
     /// pressing choices more careful; it removes nothing.
     static func blamesShoulder(in text: String) -> Bool {
-        text.components(separatedBy: CharacterSet(charactersIn: ".,;!?\n\r")).contains { part in
-            PainWords.tokens(part).split(whereSeparator: { PainWords.turns.contains($0) }).contains { clause in
-                let halves = clause.split(separator: "and")
-                return PainWords.blamesShoulder(Array(clause))
-                    || (halves.count > 1 && halves.contains { PainWords.blamesShoulder(Array($0)) })
+        for sentence in text.components(separatedBy: CharacterSet(charactersIn: ".;!?\n\r")) {
+            var previous: [String] = []
+            for part in sentence.components(separatedBy: ",") {
+                for clause in PainWords.tokens(part).split(whereSeparator: { PainWords.turns.contains($0) }) {
+                    let words = Array(clause)
+                    var readings = [words] + words.split(separator: "and").map { Array($0) }
+                    // "Right shoulder, hurts on bench": the second half has no subject of its own.
+                    if let first = words.first, PainWords.isPain(first) { readings.append(previous + words) }
+                    if readings.contains(where: { PainWords.blamesShoulder($0) }) { return true }
+                    previous = words
+                }
             }
         }
+        return false
     }
 }
 
@@ -136,11 +148,11 @@ private enum PainWords {
     static let negations: Set<String> = ["no", "not", "never", "without", "zero", "dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "wont", "havent"]
     static let contractions: Set<String> = ["don", "doesn", "didn", "isn", "aren", "wasn", "hasn", "haven", "won", "wouldn"]
     static let clear: Set<String> = [
-        "fine", "ok", "okay", "great", "better", "strong",
-        "resolved", "healed", "gone", "recovered", "previously", "former", "formerly", "ago", "painless"
+        "fine", "ok", "okay", "great", "better",
+        "resolved", "healed", "gone", "recovered", "previously", "former", "formerly", "painless"
     ]
     static let relief = ["help", "reliev", "rehab", "improv"]
-    static let turns: Set<String> = ["but", "however", "though", "although", "whereas", "except", "unless", "yet", "so", "than"]
+    static let turns: Set<String> = ["but", "however", "though", "although", "whereas", "except", "unless", "yet", "so", "than", "because"]
     static let shorthand = ["db": "dumbbell", "bb": "barbell"]
 
     static func tokens(_ text: String) -> [String] {
@@ -158,12 +170,16 @@ private enum PainWords {
         guard namesIt, clear.isDisjoint(with: tokens),
               !tokens.contains(where: { word in relief.contains { word.hasPrefix($0) } }) else { return false }
         return tokens.indices.contains { index in
-            pain.contains { tokens[index].hasPrefix($0) } && !isDenied(index, in: tokens)
+            isPain(tokens[index]) && !isDenied(index, in: tokens)
         }
     }
 
+    static func isPain(_ word: String) -> Bool { pain.contains { word.hasPrefix($0) } }
+
     private static func isDenied(_ index: Int, in tokens: [String]) -> Bool {
         if index + 1 < tokens.count, tokens[index + 1] == "free" { return true }
+        // "Won't stop hurting", "hasn't stopped hurting".
+        if index > 0, tokens[index - 1].hasPrefix("stop") { return false }
         return (max(0, index - 4)..<index).contains { before in
             // "Can't press without shoulder pain" is a complaint.
             if tokens[before] == "without" { return !(tokens.contains("can") || tokens.contains("cannot") || tokens.contains("cant")) }

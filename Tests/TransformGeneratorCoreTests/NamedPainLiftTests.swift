@@ -44,6 +44,10 @@ final class NamedPainLiftTests: XCTestCase {
             ("Good mornings hurt my back", ["Barbell Good Morning"]),
             ("Incline bench hurts", ["Incline Barbell Press", "Incline Dumbbell Press", "Incline Smith Machine Press"]),
             ("DB bench and pullups", ["Dumbbell Bench Press", "Pull-Up (Weighted or Assisted)"]),
+            ("OHP", ["Barbell Overhead Press"]),
+            ("T-bar rows", ["Chest-Supported T-Bar Row"]),
+            ("Hamstring curls", ["Lying Leg Curl", "Machine Leg Curl", "Seated Leg Curl"]),
+            ("Tricep extensions", ["Dumbbell Overhead Triceps Extension", "Overhead Cable Triceps Extension"]),
             ("Leg curls", ["Lying Leg Curl", "Machine Leg Curl", "Seated Leg Curl"]),
             ("Dips, rope pushdowns and pushdowns",
              ["Dip (Assisted or Weighted)", "Rope Triceps Pressdown", "Cable Triceps Pressdown", "V-Bar Pressdown"])
@@ -61,7 +65,7 @@ final class NamedPainLiftTests: XCTestCase {
     func testOffersAreRealAndShort() {
         let names = Set(service.exerciseMetadataEntries.map(\.canonicalName))
         for word in ["deadlifts", "squats", "split squats", "lunges", "bench", "incline bench", "shoulder press", "rdls",
-                     "pushdowns", "lateral raises", "calf raises", "leg raises", "leg curls", "preacher curls", "hammer curls",
+                     "pushdowns", "lateral raises", "lat raises", "flies", "calf raises", "leg raises", "leg curls", "preacher curls", "hammer curls",
                      "upright rows", "cable rows", "pulldowns", "flyes", "shrugs", "kickbacks", "pullovers"] {
             let offered = service.liftsNamed(in: word)
             XCTAssertTrue((1...7).contains(offered.count), "\(word): \(offered)")
@@ -136,13 +140,16 @@ final class NamedPainLiftTests: XCTestCase {
 
     func testPlainWordsRegisterAsAShoulderProblem() {
         for note in ["Shoulder hurts on overhead press", "Right shoulder cranky on incline press", "Tweaked my shoulder benching",
-                     "Knees are fine, shoulders hurt", "Shoulders and elbows hurt", "Can't press without my shoulder hurting"] {
+                     "Knees are fine, shoulders hurt", "Shoulders and elbows hurt", "Can't press without my shoulder hurting",
+                     "Shoulder won't stop hurting", "Right shoulder, hurts on bench", "Tweaked my shoulder two weeks ago",
+                     "Strong pinch in my shoulder on dips", "Not benching because shoulder hurts"] {
             XCTAssertTrue(service.hasShoulderRisk(injuryRiskFocus: note), note)
         }
         for note in ["Dips don't hurt my shoulder", "Shoulders are my strong point", "Knee hurts on squats",
                      "Elbow hurts on skull crushers, shoulders are fine", "Knees hurt but shoulders feel strong",
                      "Elbow hurts and shoulders are fine",
-                     "Dips won\u{2019}t hurt my shoulder", "My shoulders haven't bothered me", "Knee strain from shoulder width squats"] {
+                     "Dips won\u{2019}t hurt my shoulder", "My shoulders haven't bothered me", "Knee strain from shoulder width squats",
+                     "Shoulders are fine, hurts my knee"] {
             XCTAssertFalse(service.hasShoulderRisk(injuryRiskFocus: note), note)
         }
     }

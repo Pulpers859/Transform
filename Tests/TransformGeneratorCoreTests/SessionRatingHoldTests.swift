@@ -231,4 +231,9 @@ final class SessionRatingHoldTests: XCTestCase {
         XCTAssertEqual(WorkoutEffortGovernance.signal(startingBlockAfter: block([4: [3, 3, 3]])), .neutral)
         XCTAssertEqual(WorkoutEffortGovernance.signal(startingBlockAfter: []), .neutral)
     }
+
+    /// Naming a lift does nothing until its switch is on, so the advice must say so.
+    func testPainAdviceMentionsTheSwitch() {
+        XCTAssertTrue(WorkoutEffortGovernance.painAdvice.contains("Leave out switch"))
+    }
 }
