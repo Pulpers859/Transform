@@ -66,7 +66,8 @@ final class ProgrammingReviewTests: XCTestCase {
         for (name, target) in roles + [("Back Squat", "Quads")] {
             XCTAssertGreaterThanOrEqual(
                 service.proceduralSets(for: 4, exerciseName: name, muscleTarget: target),
-                service.minimumSetFloor(forExerciseName: name, muscleTarget: target), name)
+                service.minimumSetFloor(for: WorkoutExerciseResponse(exerciseName: name, sets: 2, reps: "8-12", tempo: "",
+                    restSeconds: 90, notes: "", muscleTarget: target), weekNumber: 4), name)
         }
     }
 

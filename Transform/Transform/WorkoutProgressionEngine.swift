@@ -52,6 +52,10 @@ struct WorkoutProgressionDecision: Equatable {
     /// Fewest reps among the judged sets; may come from a lighter set. `minimumWorkingReps` stays
     /// the working-load sets' own minimum, which is what a "180 lb x N" line reports.
     var lowestJudgedReps: Int? = nil
+    /// The reps a set must reach before load goes up, when that is ABOVE the prescribed range
+    /// (`WorkoutProgressionEngine.repGoalBeforeAddingLoad`). nil when the top of the range is the
+    /// goal, which is the usual case.
+    var extendedRepGoal: Int? = nil
     let usedPerSetEvidence: Bool
     let effortSignal: WorkoutExerciseEffortSignal
 }
@@ -176,12 +180,20 @@ enum WorkoutProgressionEngine {
         repRange: RepRange,
         effortSignal: WorkoutExerciseEffortSignal = .insufficientEvidence,
         belowFloorStreak: Int = 0,
-        prescribedSets: Int? = nil
+        prescribedSets: Int? = nil,
+        exerciseName: String? = nil
     ) -> WorkoutProgressionDecision? {
+        // Without a name the equipment step is unknown, so the range's own top is the goal.
+        func repGoal(at weight: Double) -> Int {
+            exerciseName.map {
+                repGoalBeforeAddingLoad(repRange: repRange, workingWeight: weight, exerciseName: $0)
+            } ?? repRange.high
+        }
         if let workingWeight = analysis.workingWeight, !analysis.workingSets.isEmpty {
             let reps = analysis.workingSets.map(\.reps)
             let minimumReps = reps.min()
-            let ceilingCount = reps.filter { $0 >= repRange.high }.count
+            let goal = repGoal(at: workingWeight)
+            let ceilingCount = reps.filter { $0 >= goal }.count
             let workingCount = reps.count
             // Load goes up when most of the PRESCRIBED sets reached the ceiling at the working
             // load. Counting against the prescription, not against what was logged, means a lone
@@ -237,6 +249,7 @@ enum WorkoutProgressionEngine {
                 setSlotCount: slots,
                 judgedSetCount: judged.reps.count,
                 lowestJudgedReps: lowestJudgedReps,
+                extendedRepGoal: goal > repRange.high ? goal : nil,
                 usedPerSetEvidence: true,
                 effortSignal: effortSignal
             )
@@ -247,8 +260,9 @@ enum WorkoutProgressionEngine {
             return nil
         }
 
+        let goal = repGoal(at: summaryWeight)
         let kind: ClaudeService.ProgressionVerdictKind
-        if summaryReps >= repRange.high {
+        if summaryReps >= goal {
             kind = .addLoad
         } else if summaryReps < repRange.low {
             kind = .holdBelowRange
@@ -261,13 +275,14 @@ enum WorkoutProgressionEngine {
             workingWeight: summaryWeight,
             minimumWorkingReps: summaryReps,
             workingSetCount: 0,
-            ceilingSetCount: summaryReps >= repRange.high ? 1 : 0,
+            ceilingSetCount: summaryReps >= goal ? 1 : 0,
             // No per-set evidence means no analysed working sets to count, matching
             // `workingSetCount: 0` above. The copy for this path never cites a count.
             belowFloorSetCount: 0,
             // A streak is a per-set property; summary-only records cannot establish one,
             // so this path can never reach `.reduceLoad`.
             belowFloorStreak: 0,
+            extendedRepGoal: goal > repRange.high ? goal : nil,
             usedPerSetEvidence: false,
             effortSignal: .insufficientEvidence
         )
@@ -280,7 +295,8 @@ enum WorkoutProgressionEngine {
         repRange: RepRange,
         effortSignal: WorkoutExerciseEffortSignal = .insufficientEvidence,
         belowFloorStreak: Int = 0,
-        prescribedSets: Int? = nil
+        prescribedSets: Int? = nil,
+        exerciseName: String? = nil
     ) -> WorkoutProgressionDecision? {
         evaluate(
             analysis: WorkingSetAnalysis.analyze(latestSetLogs),
@@ -289,7 +305,8 @@ enum WorkoutProgressionEngine {
             repRange: repRange,
             effortSignal: effortSignal,
             belowFloorStreak: belowFloorStreak,
-            prescribedSets: prescribedSets
+            prescribedSets: prescribedSets,
+            exerciseName: exerciseName
         )
     }
 
@@ -426,8 +443,10 @@ enum WorkoutProgressionEngine {
         guard !isBodyweightEquivalent(weight) else { return 0 }
         let isDumbbell = isDumbbellLift(exerciseName)
         let step = incrementLbs(forExerciseName: exerciseName)
-        let rawDrop = max(weight * 0.05, step)
-        let cappedDrop = min(rawDrop, isDumbbell ? 15.0 : 10.0)
+        // At least 5% off, then DOWN to a rung. From a rung that is always one full step or more;
+        // from an in-between weight it is the nearest rung that is a real reduction (12.5 lb
+        // dumbbells drop to 10, not to 5 as subtracting a whole step first did).
+        let cappedDrop = min(max(weight * 0.05, step), isDumbbell ? 15.0 : 10.0)
         // DOWN, never nearest. Rounding a reduce-load cue up would hand back part of the drop
         // the lifter is being told to take, on the one verdict that fires because the current
         // load is already too heavy.
@@ -492,9 +511,108 @@ enum WorkoutProgressionEngine {
         }
         let isDumbbell = isDumbbellLift(exerciseName)
         let step = incrementLbs(forExerciseName: exerciseName)
+        // An in-between weight (a 12.5 lb pair) goes to the next rung up, 15. Adding a whole step
+        // and rounding sent it to 20. A rung less than 40% of a step away is not a real increase
+        // (12 to 12.5 on a cable), so that case falls through to the ordinary step.
+        let nearestRung = (weight / step).rounded() * step
+        let rungAbove = (weight / step).rounded(.up) * step
+        if abs(nearestRung - weight) > 1_000, rungAbove - weight >= step * 0.4 {
+            return rungAbove
+        }
         let rawJump = max(weight * 0.025, step)
         let cappedJump = min(rawJump, isDumbbell ? 15.0 : 10.0)
         return ((weight + cappedJump) / step).rounded() * step
+    }
+
+    // MARK: - Light loads, where one step is a big jump
+    //
+    // Fixed dumbbells go up 5 lb a hand, so 15 lb lateral raises step to 20: 33% heavier. Adding
+    // load at the top of 10-14 then left the lifter under 10 reps, held, dropped back, and earned
+    // the same jump again. Exercise-evidence consult 2026-12-27: when the next step is more than
+    // 10% heavier, keep the weight and earn the step with extra reps first. ACSM 2009 advises
+    // 2-10% increases; Plotkin 2022 found adding reps grew muscle about as well as adding load.
+    // The principle has moderate support; the exact numbers are heuristic. Pinned by
+    // LightLoadProgressionTests.
+
+    /// A step above this share of the working load is a big jump.
+    static let bigStepFraction = 0.10
+    /// A step above this share is never suggested: the lifter could not be expected to manage it.
+    static let unusableStepFraction = 0.50
+    static let highestExtendedReps = 25
+
+    /// The next step as a share of the working load, or nil where that share says nothing about
+    /// how much harder the movement gets: bodyweight work, and lifts where the lifter's own body
+    /// is most of the resistance (5 lb more on a goblet squat or a lunge is a small step).
+    static func nextStepFraction(from weight: Double, exerciseName: String) -> Double? {
+        guard !isBodyweightEquivalent(weight),
+              !isBodyweightBasedMovement(exerciseName),
+              !liftsMostOfBodyweight(exerciseName) else { return nil }
+        return nextLoad(from: weight, exerciseName: exerciseName) / weight - 1
+    }
+
+    /// Reps every counted set must reach before the load goes up: the top of the range, or more
+    /// when the next step is a big jump.
+    ///
+    /// The extended goal is the reps from which Epley (the formula `WorkoutLoadTranslation` uses)
+    /// predicts the range's floor, with one in reserve, at the next load. Where that would take
+    /// more than 20 reps it settles for landing up to 3 reps under the floor, and never asks for
+    /// more than `highestExtendedReps`.
+    static func repGoalBeforeAddingLoad(repRange: RepRange, workingWeight: Double, exerciseName: String) -> Int {
+        guard let step = nextStepFraction(from: workingWeight, exerciseName: exerciseName),
+              step > 1_000 else { return repRange.high }
+        func repsToLand(on floor: Int) -> Double {
+            30 * ((1 + step) * (1 + Double(floor + 1) / 30) - 1) - 1
+        }
+        let goal = min(repsToLand(on: repRange.low), max(20, repsToLand(on: max(5, repRange.low - 3))))
+        return max(repRange.high, min(highestExtendedReps, Int((goal + 0.0001).rounded(.down))))
+    }
+
+    /// True when the lightest available step up is more than half again the load (5 lb dumbbells
+    /// to 10). The honest cue is a smaller step or another version, not a number.
+    static func nextStepIsUnusable(from weight: Double, exerciseName: String) -> Bool {
+        (nextStepFraction(from: weight, exerciseName: exerciseName) ?? 0) > 1_000
+    }
+
+    /// The load to put in the weight box for a session that has not started, when the verdict
+    /// names one. nil means "last time's weight", which the caller already has. Without this the
+    /// card said "Try 105 lb" above a box holding 100.
+    static func startingLoad(for decision: WorkoutProgressionDecision, exerciseName: String) -> Double? {
+        guard decision.workingWeight < 0 else { return nil }
+        switch decision.kind {
+        case .addLoad:
+            guard !nextStepIsUnusable(from: decision.workingWeight, exerciseName: exerciseName) else { return nil }
+            return nextLoad(from: decision.workingWeight, exerciseName: exerciseName)
+        case .reduceLoad:
+            let reduced = reducedLoad(from: decision.workingWeight, exerciseName: exerciseName)
+            return reduced < decision.workingWeight ? reduced : nil
+        case .addRepsInRange, .holdBelowRange, .holdForRecovery:
+            return nil
+        }
+    }
+
+    /// The card's sentence while reps are being built past the range.
+    static func extendedRepCue(weight: Double, repRange: RepRange, goal: Int, exerciseName: String) -> String {
+        guard !nextStepIsUnusable(from: weight, exerciseName: exerciseName) else {
+            return "Stay at \(formatWeight(weight)) lb and build past \(repRange.high) to \(goal) reps. The next step up is too big a jump"
+        }
+        let next = nextLoad(from: weight, exerciseName: exerciseName)
+        let percent = Int(((next / weight - 1) * 100).rounded())
+        return "Stay at \(formatWeight(weight)) lb and build past \(repRange.high) to \(goal) reps. \(formatWeight(next)) lb is a \(percent)% jump, so earn it with reps first"
+    }
+
+    /// The card's sentence once the reps are maxed and the next step is still unusable.
+    static func unusableStepCue(weight: Double) -> String {
+        "\(formatWeight(weight)) lb is maxed out and the next step is too big. Use an in-between weight if your gym has one, or a cable version"
+    }
+
+    /// Free-weight and standing lifts that also raise most of the lifter's own body. Seated calf
+    /// raises, leg curls and leg extensions are deliberately absent: only the weight moves.
+    static func liftsMostOfBodyweight(_ name: String) -> Bool {
+        let lowered = ExerciseNameDisambiguation.resolved(name).lowercased()
+        return [
+            "lunge", "squat", "step-up", "step up", "hip thrust", "glute bridge", "deadlift",
+            "back extension", "good morning", "standing calf", "donkey calf", "weighted crunch"
+        ].contains { lowered.contains($0) }
     }
 
     private static func isDumbbellLift(_ name: String) -> Bool {

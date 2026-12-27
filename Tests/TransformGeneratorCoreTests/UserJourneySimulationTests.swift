@@ -1920,7 +1920,10 @@ final class UserJourneySimulationTests: XCTestCase {
                 XCTAssertEqual(delivered.blueprint, expectedBlueprint, "Only the receiving day's core support may change")
                 XCTAssertEqual(signature(menus).flatMap { $0 }.sorted(), signature(preCore.menus).flatMap { $0 }.sorted())
             } else {
-                XCTAssertEqual(delivered.blueprint, planningBlueprint)
+                // The deload lowers the priority targets to its own dose (DeloadDoseTests); every other
+                // week must hand back exactly the blueprint it planned from.
+                XCTAssertEqual(delivered.blueprint, MesocyclePhase.isDeloadWeek(weekNumber)
+                    ? service.deloadBlueprint(planningBlueprint, deliveredBy: menus) : planningBlueprint)
                 XCTAssertEqual(signature(menus), signature(preCore.menus))
                 XCTAssertEqual(coreFinalization.receipts, finalization.receipts)
                 XCTAssertEqual(coreFinalization.messages, finalization.messages)

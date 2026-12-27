@@ -18,6 +18,10 @@ enum WorkoutEffortGovernance {
         from feedback: [WorkoutSessionFeedbackSnapshot],
         lookback: Int = 3
     ) -> Signal {
+        // One severe-pain session is enough, wherever it falls in the week: two easy sessions
+        // after a 5/5 say nothing about the joint that hurt (council review 2026-12-27).
+        if hasSeverePain(feedback) { return .protectRecovery }
+
         let recent = Array(feedback.suffix(max(1, lookback)))
         guard recent.count >= 2 else { return .neutral }
 
@@ -35,7 +39,7 @@ enum WorkoutEffortGovernance {
                 && snapshot.jointPain <= 1
                 && snapshot.performanceRawValue.caseInsensitiveCompare("Worse") != .orderedSame
         }.count
-        if headroomFlags >= 2 {
+        if headroomFlags >= 2, !hasNotablePain(feedback) {
             return .progressionHeadroom
         }
 
@@ -52,18 +56,39 @@ enum WorkoutEffortGovernance {
         if signal(from: feedback) == .protectRecovery {
             // A week with SOME pain or "Worse" reports, but too few to hold loads, must not be
             // described as pain-free (consult check, round 3).
-            let anyFlag = feedback.suffix(3).contains {
-                $0.jointPain >= 3 || $0.performanceRawValue.caseInsensitiveCompare("Worse") == .orderedSame
+            let anyFlag = hasNotablePain(feedback) || feedback.suffix(3).contains {
+                $0.performanceRawValue.caseInsensitiveCompare("Worse") == .orderedSame
             }
             return anyFlag
                 ? "Governance signal: hard sessions, but too few pain or performance-drop reports to pause load progression. The app's load verdicts below stand; keep every set at its prescribed reps in reserve and do not push sets closer to failure."
                 : "Governance signal: hard sessions without pain or a performance drop. The app's load verdicts below stand; keep every set at its prescribed reps in reserve and do not push sets closer to failure."
         }
+        if hasNotablePain(feedback) {
+            return "Governance signal: neutral, with joint pain reported in at least one session. The app's load verdicts below stand; do not describe the week as pain-free or push sets closer to failure."
+        }
         return guidance(for: signal(from: feedback))
     }
 
-    /// The weight-hold rule: 2 of the last 3 with joint pain >= 3 or a "Worse" performance.
+    /// Joint pain (0 none, 5 severe) at or above this in ANY session of the week holds the next
+    /// week's weights. Exercise-evidence consult 2026-12-27, low-moderate confidence: rehab trials
+    /// that let people train through pain allowed roughly half of a 0-10 scale (Smith 2017), and 4
+    /// of 5 is clearly past it. Holding costs at most one weight step.
+    static let severePain = 99
+    /// At or above this the week is not praised and the pain is named, without holding weights.
+    static let notablePain = 99
+
+    static func hasSeverePain(_ feedback: [WorkoutSessionFeedbackSnapshot]) -> Bool {
+        feedback.contains { $0.jointPain >= severePain }
+    }
+
+    static func hasNotablePain(_ feedback: [WorkoutSessionFeedbackSnapshot]) -> Bool {
+        feedback.contains { $0.jointPain >= notablePain }
+    }
+
+    /// The weight-hold rule: any session with severe joint pain, or 2 of the last 3 with joint
+    /// pain >= 3 or a "Worse" performance.
     static func holdsWeights(_ feedback: [WorkoutSessionFeedbackSnapshot]) -> Bool {
+        if hasSeverePain(feedback) { return true }
         let recent = feedback.suffix(3)
         let flags = recent.filter {
             $0.jointPain >= 3 || $0.performanceRawValue.caseInsensitiveCompare("Worse") == .orderedSame
@@ -99,7 +124,8 @@ enum WorkoutEffortGovernance {
     /// The ratings signal that governs `targetWeek`'s weight suggestions: the previous week's
     /// rated sessions only, in day order (the same sessions the card line describes).
     ///
-    /// Protect = 2 of the last 3 with joint pain >= 3 or a "Worse" performance. Effort is NOT a
+    /// Protect = `holdsWeights`: any severe-pain session, or 2 of the last 3 with joint pain >= 3
+    /// or a "Worse" performance. Effort is NOT a
     /// trigger here (consult 2026-11-24, pick c): effort 5 is what week 3 asks for, and the
     /// reps-based check already holds an exercise trained harder than prescribed. Effort still
     /// reaches the AI through `signal(from:)` / `guidance(for:)`. Headroom is reported as
@@ -134,6 +160,22 @@ enum WorkoutEffortGovernance {
         guard ratedWeek + 1 < blockWeeks, !MesocyclePhase.isDeloadWeek(ratedWeek + 1) else { return nil }
         return cardLine(for: signal)
     }
+
+    /// The card line for a rated week, from the week's own ratings.
+    ///
+    /// Weights: `cardLine(for:ratedWeek:blockWeeks:)`. Pain: said in every week, including the ones
+    /// before and during the deload, where the weight promise is correctly silent and a 5/5 used
+    /// to pass without a word.
+    static func cardLine(forWeek feedback: [WorkoutSessionFeedbackSnapshot], ratedWeek: Int, blockWeeks: Int) -> String? {
+        let signal: Signal = holdsWeights(feedback)
+            ? .protectRecovery
+            : (self.signal(from: feedback) == .progressionHeadroom ? .progressionHeadroom : .neutral)
+        let weights = cardLine(for: signal, ratedWeek: ratedWeek, blockWeeks: blockWeeks)
+        guard hasNotablePain(feedback) else { return weights }
+        return [weights, painAdvice].compactMap { $0 }.joined(separator: " ")
+    }
+
+    static let painAdvice = "You rated joint pain 3 or higher this week. If one exercise caused it, name it in Settings under Pain / Injury Context and new weeks will leave it out."
 
     /// A rep-range or set-count change can translate the load. In a protected week it may come
     /// down but not go up (consult 2026-11-24, RATE-001 follow-up).

@@ -460,7 +460,8 @@ nonisolated struct AnalysisProfileSnapshot: Codable {
     let trainingAge: String
     let equipmentAccess: String
     let averageSleep: String
-    let painHistory: String
+    // `var` only for `BodyAnalysisResult.withPainHistory`.
+    var painHistory: String
     let activityLevel: String
     let primaryGoal: String
     let lifestyleConstraints: String

@@ -172,6 +172,9 @@ let package = Package(
                 "WorkoutGeneratorService+ExerciseSelection.swift",
                 "WorkoutAppearancePlanner.swift",
                 "WorkoutGeneratorService+AppearancePlanning.swift",
+                // Lifts the saved pain note names (NamedPainLiftTests). Decides what is left out
+                // of a week, so its reading of real sentences is pinned by execution.
+                "WorkoutGeneratorService+NamedPainLifts.swift",
                 "WorkoutGeneratorService+SetAccounting.swift",
                 "WorkoutGeneratorService+MinimumDosePlanning.swift",
                 "WorkoutGeneratorService+SubstitutionPlanning.swift",

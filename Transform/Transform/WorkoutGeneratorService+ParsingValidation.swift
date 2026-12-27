@@ -632,7 +632,10 @@ extension ClaudeService {
             let coverage = priorityCoverage(for: allocation, stimulusReport: stimulusReport)
             let peakDirectSession = peakDirectSession(for: allocation, stimulusReport: stimulusReport)
             let frequencyMiss = coverage.dayMatches < allocation.targetFrequency
-            let meaningfulFrequencyMiss = coverage.meaningfulDayMatches < allocation.targetFrequency
+            // A deload day may carry one two-set lift for a big muscle: still a real visit, just under
+            // the loading weeks' three-set bar. Missing the day altogether is still `frequencyMiss`.
+            let meaningfulFrequencyMiss = !blueprint.isDeloadDose
+                && coverage.meaningfulDayMatches < allocation.targetFrequency
             let directSetMiss = coverage.directSets + 1.0 < allocation.directSetTarget
             let severeOverDirectSetMiss = coverage.directSets > allocation.directSetTarget * severeMultiplier + 1.0
             let overDirectSetMiss = !severeOverDirectSetMiss && coverage.directSets > allocation.directSetTarget * moderateMultiplier + moderateBuffer
@@ -1334,7 +1337,7 @@ extension ClaudeService {
                     // fallback reads the same locked menu. That is the same reasoning that put the
                     // maintenance-volume floor finding in `acceptableWarningIssuePatterns` rather
                     // than `correctionWorthyIssuePatterns` — reachable, not repairable here.
-                    let floor = minimumSetFloor(for: exercise)
+                    let floor = minimumSetFloor(for: exercise, weekNumber: MesocyclePhase.weekNumber(forDayNumber: day.dayNumber))
                     if exercise.sets < floor {
                         issues.append("Day \(day.dayNumber) exercise \(exercise.exerciseName) is prescribed \(exercise.sets) set(s), below its role-based minimum of \(floor) set(s).")
                     }

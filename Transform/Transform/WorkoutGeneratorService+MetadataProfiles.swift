@@ -1003,15 +1003,16 @@ extension ClaudeService {
         let jointPhrases: [String]
         switch joint {
         case .elbow:
-            jointPhrases = ["elbow"]
+            jointPhrases = ["elbow", "epicondylitis", "epicondyle"]
         case .lowerBack:
-            jointPhrases = ["lower back", "low back", "lumbar", "lumbosacral"]
+            jointPhrases = ["lower back", "low back", "lumbar", "lumbosacral", "sciatica"]
         case .knee:
             jointPhrases = [
                 "knee", "patella", "patellar", "meniscus", "meniscal",
                 "acl", "mcl", "pcl", "lcl"
             ]
         }
+        // Plural tolerant: "knees hurt on squats" and "both elbows" named no joint before.
         guard containsPriorityPhrase(in: reported, keywords: jointPhrases) else { return false }
 
         return containsAny(

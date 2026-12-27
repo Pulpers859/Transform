@@ -823,7 +823,8 @@ struct WorkoutView: View {
                 performanceHistory: performanceHistory,
                 skipHistory: recurringSkipHistory(across: programs),
                 exerciseHistory: history,
-                progressionVerdicts: progressionVerdictContexts(from: exerciseWeightEntries, lookup: progressionLookup)
+                progressionVerdicts: progressionVerdictContexts(from: exerciseWeightEntries, lookup: progressionLookup),
+                currentPainHistory: AppSettingsStore.currentPainHistory
             )
             let response = generationResult.response
             try Task.checkCancellation()
@@ -936,7 +937,8 @@ struct WorkoutView: View {
                 ),
                 skipHistory: recurringSkipHistory(across: programs),
                 exerciseHistory: history,
-                progressionVerdicts: progressionVerdictContexts(from: exerciseWeightEntries, lookup: progressionLookup)
+                progressionVerdicts: progressionVerdictContexts(from: exerciseWeightEntries, lookup: progressionLookup),
+                currentPainHistory: AppSettingsStore.currentPainHistory
             )
             let response = generationResult.response
             try Task.checkCancellation()
@@ -1576,6 +1578,9 @@ struct WorkoutView: View {
         let weight = formatWeight(decision.workingWeight)
         switch decision.kind {
         case .addLoad:
+            if WorkoutProgressionEngine.nextStepIsUnusable(from: decision.workingWeight, exerciseName: entry.exerciseName) {
+                return "maxed out at \(weight) lb and the next step is too big to use — app action: retain \(weight) lb; this does not authorize an exercise substitution"
+            }
             let next = formatWeight(
                 WorkoutProgressionEngine.nextLoad(from: decision.workingWeight, exerciseName: entry.exerciseName)
             )
@@ -1595,6 +1600,9 @@ struct WorkoutView: View {
             let cause = repsSignal == .protectRecovery ? "repeated low RIR" : "last week's session ratings flagged pain or a tough week"
             return "\(cause) at \(weight) lb — app action: retain load for recovery"
         case .addRepsInRange:
+            if let goal = decision.extendedRepGoal {
+                return "at \(weight) lb the next step up is a big jump — app action: retain \(weight) lb and build past \(range.high) to \(goal) reps a set before increasing load"
+            }
             return "inside the \(range.low)-\(range.high) rep target at \(weight) lb — app action: progress within the existing rep range before increasing load"
         }
     }
@@ -1635,7 +1643,8 @@ struct WorkoutView: View {
             effortSignal: effortSignal,
             belowFloorStreak: streak,
             // The newest session's own prescription: the same session `latestSetLogs` grades.
-            prescribedSets: lookup.prescribedSetsByKey[key]
+            prescribedSets: lookup.prescribedSetsByKey[key],
+            exerciseName: entry.exerciseName
         )
     }
 

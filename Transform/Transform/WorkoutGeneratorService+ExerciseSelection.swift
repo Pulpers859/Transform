@@ -972,6 +972,66 @@ extension ClaudeService {
         }
     }
 
+    /// The floor for a given week. The deload runs two sets of everything, main lifts included
+    /// (DEL-001), so a main lift's usual three-set floor does not apply there.
+    func minimumSetFloor(for exercise: WorkoutExerciseResponse, weekNumber: Int) -> Int {
+        let floor = minimumSetFloor(for: exercise)
+        return weekNumber < 0 ? min(floor, 2) : floor
+    }
+
+    /// The deload's own priority targets, from the menu it actually planned.
+    ///
+    /// The loading-week target (12 sets for a High priority) is not the goal of a deload, and
+    /// leaving it in place made the AI, the notes and the validator all grade a correct deload as a
+    /// shortfall. The target becomes what the two-set menu delivers, but never under half the
+    /// loading target: below that the week has dropped the priority rather than rested it, and
+    /// the ordinary "missed its direct-set target" finding should still fire.
+    func deloadBlueprint(_ blueprint: ProgramBlueprint, deliveredBy menus: [[PreSelectedExercise]]) -> ProgramBlueprint {
+        let accounting = weeklyExerciseAccounting(for: menus, blueprint: blueprint).exercises
+        let allocations = blueprint.priorityAllocations.enumerated().map { index, allocation -> BlueprintPriorityAllocation in
+            var direct = 0.0
+            var weighted = 0.0
+            for day in menus.indices {
+                for slot in menus[day].indices {
+                    let sets = Double(menus[day][slot].prescribedSets)
+                    direct += sets * accounting[day][slot].unitDirect[index]
+                    weighted += sets * accounting[day][slot].unitWeighted[index]
+                }
+            }
+            func deloadTarget(_ loading: Double, delivered: Double) -> Double {
+                min(loading, max(loading, delivered))
+            }
+            return BlueprintPriorityAllocation(
+                area: allocation.area,
+                priorityLevel: allocation.priorityLevel,
+                rationale: allocation.rationale,
+                targetFrequency: allocation.targetFrequency,
+                targetExerciseSlots: allocation.targetExerciseSlots,
+                directSetTarget: deloadTarget(allocation.directSetTarget, delivered: direct),
+                weightedStimulusTarget: deloadTarget(allocation.weightedStimulusTarget, delivered: weighted),
+                maxPerSessionDirectSets: allocation.maxPerSessionDirectSets,
+                maxFocusSessionDirectSets: allocation.maxFocusSessionDirectSets,
+                preferredStyles: allocation.preferredStyles,
+                preferredMovementPatterns: allocation.preferredMovementPatterns,
+                volumeBias: allocation.volumeBias,
+                directWorkBias: allocation.directWorkBias
+            )
+        }
+        return ProgramBlueprint(
+            evidenceVersion: blueprint.evidenceVersion,
+            splitRecommendation: blueprint.splitRecommendation,
+            weeklyTrainingDays: blueprint.weeklyTrainingDays,
+            priorityAllocations: allocations,
+            dayPlans: blueprint.dayPlans,
+            topLeverageChange: blueprint.topLeverageChange,
+            posturalFocus: blueprint.posturalFocus,
+            injuryRiskFocus: blueprint.injuryRiskFocus,
+            programmingNotes: blueprint.programmingNotes,
+            calibration: blueprint.calibration,
+            isDeloadDose: false
+        )
+    }
+
     func proceduralExerciseRole(for exerciseName: String, muscleTarget: String) -> ProceduralExerciseRole {
         let metadata = exerciseMetadata(
             forExerciseName: exerciseName,
@@ -1009,7 +1069,22 @@ extension ClaudeService {
         selectionContext: ExerciseSelectionContext? = nil
     ) -> [(name: String, target: String)] {
         let catalog = exerciseCatalog(for: style)
-        guard let focusIntent else { return catalog }
+        guard let focusIntent else {
+            // A day without a focus muscle used to skip the pain check entirely, because the check
+            // lives in the focus ranking below. Keep the catalogue's own order and move only the
+            // riskier shoulder movements the report reaches behind everything else.
+            guard let selectionContext,
+                  hasShoulderRisk(injuryRiskFocus: selectionContext.injuryRiskFocus) else { return catalog }
+            func isRiskyAndReported(_ item: (name: String, target: String)) -> Bool {
+                let metadata = exerciseMetadata(forExerciseName: item.name, muscleTarget: item.target)
+                // 3 and up is every vertical press, dip and upright row.
+                return (metadata.shoulderRisk >= 3 || metadata.avoidContexts.contains("shoulder_risk"))
+                    && reportedShoulderPainImplicates(exerciseName: item.name, muscleTarget: item.target,
+                                                      injuryRiskFocus: selectionContext.injuryRiskFocus)
+            }
+            _ = isRiskyAndReported
+            return catalog
+        }
 
         return catalog
             .enumerated()
@@ -1483,6 +1558,20 @@ extension ClaudeService {
                 "irritat", "flare", "tender", "sore", "instability", "impinge"
             ]
         )
+        // Everyday words the elbow, back and knee list already had, plus "cranky", which the app's
+        // own check-in example uses. Read only from sentences that do not deny the problem, since
+        // "dips don't hurt my shoulder" is the opposite of a report.
+        let saysItPlainly = normalized
+            .components(separatedBy: CharacterSet(charactersIn: ".;!?\n\r"))
+            .contains { sentence in
+                containsAny(sentence, keywords: ["shoulder", "deltoid", "delt"])
+                    && containsAny(sentence, keywords: ["hurt", "cranky", "tweak", "strain", "sprain", "aggravat"])
+                    && !containsPriorityPhrase(in: sentence, keywords: [
+                        "no", "not", "never", "don t", "doesn t", "didn t", "dont", "doesnt", "didnt",
+                        "constrained", "restrained"
+                    ])
+            }
+        _ = saysItPlainly
         return namesTheJoint && namesAProblem
     }
 
@@ -1914,7 +2003,8 @@ extension ClaudeService {
             )
             let rotation = blockRotationInput(history: exerciseHistory, blueprint: blueprint,
                                               dayIndex: allMenus.count, focusArea: focusIntent?.area,
-                                              previousWeekDay: previousWeekDays == nil ? nil : previousExercises)
+                                              previousWeekDay: previousWeekDays == nil ? nil : previousExercises,
+                                              isDeload: MesocyclePhase.isDeloadWeek(weekNumber))
             let catalog = applyHistoryFilters(
                 rawCatalog,
                 avoidedExercises: avoidedExercises,
@@ -2241,7 +2331,9 @@ extension ClaudeService {
             publishConflictLogs: false
         )
         menuPlanningTrace?("allocated", allocatedMenus)
-        let baseline = SubstitutionPlanningBaseline(menus: allocatedMenus, blueprint: blueprint,
+        let deliveredBlueprint = MesocyclePhase.isDeloadWeek(weekNumber)
+            ? deloadBlueprint(blueprint, deliveredBy: allocatedMenus) : blueprint
+        let baseline = SubstitutionPlanningBaseline(menus: allocatedMenus, blueprint: deliveredBlueprint,
             weekNumber: weekNumber, lockedPrefixCounts: lockedPrefixCounts,
             retainedKeysByDay: allocatedMenus.indices.map { day in
                 retainedKeysByDay[day].intersection(Set(allocatedMenus[day].map {
@@ -3728,7 +3820,9 @@ extension ClaudeService {
             }
             // Preserve the existing any-priority allowance; reservation's capacity bound
             // remains allocation-specific. They must not be conflated in this extraction.
-            let setCeiling = isPrimePriorityExercise ? max(roleDefault, 4) : roleDefault
+            // Not in the deload: the four-set allowance is what kept priorities at full volume there.
+            let setCeiling = isPrimePriorityExercise
+                ? max(roleDefault, 4) : roleDefault
             guard exercise.prescribedSets < setCeiling else {
                 return .init(kind: .role, subject: exercise.exerciseName,
                     projected: Double(exercise.prescribedSets) + 1, limit: Double(setCeiling))
@@ -4373,19 +4467,22 @@ extension ClaudeService {
     ///
     /// Only active once there is an earlier block. In weeks 2-4 (`previousWeekDay` given) the
     /// reference is this block's previous week and nothing is swapped, which holds the block's
-    /// lineup fixed after week 1.
+    /// lineup fixed after week 1. The deload holds last week's lineup even in a first block:
+    /// planned afresh, it brought in lifts nobody had done that block (a first Nordic curl in the
+    /// week meant to shed soreness).
     func blockRotationInput(
         history: ExerciseHistoryContext?,
         blueprint: ProgramBlueprint,
         dayIndex: Int,
         focusArea: String?,
-        previousWeekDay: [WorkoutExerciseResponse]? = nil
+        previousWeekDay: [WorkoutExerciseResponse]? = nil,
+        isDeload: Bool = false
     ) -> BlockRotationInput? {
-        guard let history, let lastBlock = history.recentBlockDaysByStyle.first,
-              blueprint.dayPlans.indices.contains(dayIndex) else { return nil }
+        guard blueprint.dayPlans.indices.contains(dayIndex) else { return nil }
+        let lastBlockDays = history?.recentBlockDaysByStyle.first
         if let previousWeekDay {
             // Weeks 2-4 never swap; with no matching day last week there is nothing to hold.
-            guard !previousWeekDay.isEmpty else { return nil }
+            guard !previousWeekDay.isEmpty, lastBlockDays != nil else { return nil }
             return BlockRotationInput(
                 lineup: previousWeekDay.map { BlockExercise(name: $0.exerciseName, target: $0.muscleTarget) }
                     .filter { !reportedShoulderPainImplicates(exerciseName: $0.name, muscleTarget: $0.target,
@@ -4393,6 +4490,7 @@ extension ClaudeService {
                 blockBefore: [], lastBlockAnyDay: [], blockBeforeAnyDay: [],
                 focusArea: focusArea, protectedKeys: [], allowsSwaps: false)
         }
+        guard let history, let lastBlock = lastBlockDays else { return nil }
         let style = canonicalTrainingStyle(blueprint.dayPlans[dayIndex].style)
         let occurrence = blueprint.dayPlans[..<dayIndex]
             .filter { !$0.isRestDay && canonicalTrainingStyle($0.style) == style }

@@ -52,7 +52,7 @@ extension ClaudeService {
     }
     var evidenceProfile: HypertrophyEvidenceProfile { Self.evidenceProfileCache }
     static let evidenceProfileCache = HypertrophyEvidenceProfile(
-        version: "hypertrophy_v1_12",
+        version: "hypertrophy_v1_13",
         defaultTrainingDays: 5,
         allowedStyles: ["Push", "Pull", "Legs", "Lower", "Upper", "Arms"],
         // EvidenceProfile.md FREQ-001 / SLOT-001 [confidence: moderate]
@@ -96,7 +96,9 @@ extension ClaudeService {
             // week 2-3 capacity, and 16 headless tests failed on run 44921308872.
             2: EvidencePhasePrescription(anchorSets: 5, secondarySets: 4, accessorySets: 4, coreSets: 3, anchorRepRange: "6-10", secondaryRepRange: "8-12", accessoryRepRange: "10-14", coreRepRange: "10-15"),
             3: EvidencePhasePrescription(anchorSets: 5, secondarySets: 5, accessorySets: 4, coreSets: 3, anchorRepRange: "6-10", secondaryRepRange: "8-12", accessoryRepRange: "10-14", coreRepRange: "10-15"),
-            // Deload: the earlier set counts, now at the block's own rep ranges, RIR 3.
+            // Deload: two sets of everything, at the block's own rep ranges, RIR 3. Three sets a lift
+            // left every High priority at its full 12 weekly sets in the deload (council review
+            // 2026-12-27, measured over five simulated lifters). DeloadDoseTests pins the result.
             4: EvidencePhasePrescription(anchorSets: 3, secondarySets: 3, accessorySets: 3, coreSets: 2, anchorRepRange: "6-10", secondaryRepRange: "8-12", accessoryRepRange: "10-14", coreRepRange: "10-15")
         ],
         // EvidenceProfile.md REST-001 [confidence: low-moderate]
@@ -207,7 +209,8 @@ extension ClaudeService {
 
     // MARK: - Generate Week 1 (Initial)
 
-    func generateWeekOne(from analysisResult: BodyAnalysisResult, performanceHistory: String? = nil, skipHistory: String? = nil, exerciseHistory: ExerciseHistoryContext? = nil, progressionVerdicts: [ExerciseProgressionVerdict] = []) async throws -> WorkoutProgramGenerationResult {
+    func generateWeekOne(from savedAnalysis: BodyAnalysisResult, performanceHistory: String? = nil, skipHistory: String? = nil, exerciseHistory: ExerciseHistoryContext? = nil, progressionVerdicts: [ExerciseProgressionVerdict] = [], currentPainHistory: String? = nil) async throws -> WorkoutProgramGenerationResult {
+        let analysisResult = currentPainHistory.map { savedAnalysis.withPainHistory($0) } ?? savedAnalysis
         WorkoutGenerationDiagnostics.markStage("building week 1 analysis context")
         let analysisSummary = analysisContext(from: analysisResult)
         let trainingIntent = trainingIntentPlan(from: analysisResult)
@@ -217,7 +220,7 @@ extension ClaudeService {
             trainingIntent: trainingIntent,
             weekNumber: 1,
             previousWeekDays: nil,
-            exerciseHistory: exerciseHistory
+            exerciseHistory: self.exerciseHistory(exerciseHistory, addingPainNamedIn: analysisResult)
         )
         let blueprint = exercisePlan.blueprint
         let exerciseMenus = exercisePlan.menus
@@ -504,7 +507,8 @@ extension ClaudeService {
         sessionFeedbackSummary: String? = nil,
         skipHistory: String? = nil,
         exerciseHistory: ExerciseHistoryContext? = nil,
-        progressionVerdicts: [ExerciseProgressionVerdict] = []
+        progressionVerdicts: [ExerciseProgressionVerdict] = [],
+        currentPainHistory: String? = nil
     ) async throws -> WorkoutWeekGenerationResult {
         let dayStart = ((weekNumber - 1) * 7) + 1
         let dayEnd = weekNumber * 7
@@ -519,7 +523,10 @@ extension ClaudeService {
 
         let cleanedAnalysisJSON = cleanedJSONText(analysisJSON)
         let analysisDecode = decodedAnalysisResultWithWarning(from: cleanedAnalysisJSON)
-        let decodedAnalysis = analysisDecode.analysis
+        // The pain note as it reads today, not as it read when the block was planned.
+        let decodedAnalysis = analysisDecode.analysis.map { saved in
+            currentPainHistory.map { saved.withPainHistory($0) } ?? saved
+        }
         let baseAnalysisSummary = decodedAnalysis.map(analysisContext(from:)) ?? analysisContext(from: analysisJSON)
         let analysisSummary = analysisDecode.warning.map {
             "\(baseAnalysisSummary)\nDecoding note: \($0)"
@@ -535,7 +542,9 @@ extension ClaudeService {
             // let a partial decode (1-6 days) drive accessory variation cycling while both
             // of those layers were told there was no previous week at all.
             previousWeekDays: hasValidPreviousWeek ? previousWeekDays : nil,
-            exerciseHistory: exerciseHistory
+            exerciseHistory: decodedAnalysis.map {
+                self.exerciseHistory(exerciseHistory, addingPainNamedIn: $0)
+            } ?? exerciseHistory
         )
         let blueprint = exercisePlan.blueprint
         let exerciseMenus = exercisePlan.menus

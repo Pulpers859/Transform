@@ -625,6 +625,9 @@ struct SettingsProfileView: View {
                 }
 
                 settingsField("Pain / Injury Context", text: $analysisPainHistory, axis: .vertical)
+                Text(painNoteEffect)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("Goals") {
@@ -674,6 +677,21 @@ struct SettingsProfileView: View {
         if heightCm > 0 {
             heightCm = min(max(heightCm, 100), 250)
         }
+    }
+
+    /// What the pain note will do to new weeks, so a lift never disappears without a reason.
+    private var painNoteEffect: String {
+        let named = ClaudeService.shared.namedPainLifts(in: analysisPainHistory)
+        var lines: [String] = []
+        if !named.excluded.isEmpty {
+            lines.append("Left out of new weeks: \(named.excluded.sorted().joined(separator: ", ")).")
+        }
+        if !named.lastResort.isEmpty {
+            lines.append("Used only if nothing else fits: \(named.lastResort.sorted().joined(separator: ", ")).")
+        }
+        return lines.isEmpty
+            ? "Name a lift that hurts (\u{201C}skull crushers hurt my elbow\u{201D}) and new weeks leave it out. Say \u{201C}occasionally\u{201D} and it becomes a last resort."
+            : lines.joined(separator: " ")
     }
 
     @ViewBuilder

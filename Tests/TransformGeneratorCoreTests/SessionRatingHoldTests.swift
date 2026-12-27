@@ -158,4 +158,60 @@ final class SessionRatingHoldTests: XCTestCase {
         XCTAssertFalse(text.localizedCaseInsensitiveContains("hold load"), text)
         XCTAssertTrue(text.contains("The app's load verdicts below stand"), text)
     }
+
+    // MARK: - One severe session is enough (council review 2026-12-27)
+
+    private func week(_ pains: [Int]) -> [WorkoutSessionFeedbackSnapshot] {
+        pains.map { WorkoutSessionFeedbackSnapshot(effort: 3, stimulus: 3, jointPain: $0, performanceRawValue: "Same") }
+    }
+
+    /// A 5/5 beside two easy sessions was answered with "Good week", wherever it fell.
+    func testOneSeverePainSessionHoldsWeightsAndIsNeverAGoodWeek() {
+        for pains in [[0, 0, 5], [5, 0, 0], [0, 4, 0], [5, 0, 0, 0, 0], [5]] {
+            let feedback = week(pains)
+            let rated = feedback.enumerated().map { (week: 1, dayNumber: $0.offset + 1, feedback: $0.element) }
+            XCTAssertEqual(WorkoutEffortGovernance.signal(governingWeek: 2, rated: rated), .protectRecovery, "\(pains)")
+            let line = WorkoutEffortGovernance.cardLine(forWeek: feedback, ratedWeek: 1, blockWeeks: 4) ?? ""
+            XCTAssertFalse(line.contains("Good week"), "\(pains): \(line)")
+            XCTAssertTrue(line.contains("hold steady"), "\(pains): \(line)")
+            XCTAssertTrue(line.contains(WorkoutEffortGovernance.painAdvice), "\(pains): \(line)")
+            let guidance = WorkoutEffortGovernance.guidance(forWeek: feedback)
+            XCTAssertFalse(guidance.contains("headroom"), "\(pains): \(guidance)")
+            XCTAssertTrue(guidance.contains("The app is holding load progression this week"), "\(pains): \(guidance)")
+        }
+    }
+
+    /// One 3/5 is named but does not freeze every lift.
+    func testOneModeratePainSessionIsNamedWithoutHoldingWeights() {
+        let feedback = week([0, 3, 0])
+        let rated = feedback.enumerated().map { (week: 1, dayNumber: $0.offset + 1, feedback: $0.element) }
+        XCTAssertEqual(WorkoutEffortGovernance.signal(governingWeek: 2, rated: rated), .neutral)
+        XCTAssertEqual(WorkoutEffortGovernance.cardLine(forWeek: feedback, ratedWeek: 1, blockWeeks: 4),
+                       WorkoutEffortGovernance.painAdvice)
+        XCTAssertTrue(WorkoutEffortGovernance.guidance(forWeek: feedback).contains("do not describe the week as pain-free"))
+    }
+
+    /// The weight promise is silent before and during the deload; the pain must not be.
+    func testPainIsNamedBeforeAndDuringTheDeload() {
+        for ratedWeek in [3, 4] {
+            XCTAssertEqual(WorkoutEffortGovernance.cardLine(forWeek: week([0, 5, 0]), ratedWeek: ratedWeek, blockWeeks: 4),
+                           WorkoutEffortGovernance.painAdvice, "week \(ratedWeek)")
+        }
+    }
+
+    /// Pain of 0 to 2 reads exactly as before.
+    func testOrdinaryWeeksReadAsBefore() {
+        XCTAssertEqual(WorkoutEffortGovernance.cardLine(forWeek: week([0, 1, 0]), ratedWeek: 1, blockWeeks: 4),
+                       "Good week — keep building reps at your current weights, then add weight once every set reaches the top of its range.")
+        XCTAssertNil(WorkoutEffortGovernance.cardLine(forWeek: week([0, 1, 0]), ratedWeek: 3, blockWeeks: 4))
+        XCTAssertNil(WorkoutEffortGovernance.cardLine(forWeek: week([2, 2, 2]), ratedWeek: 1, blockWeeks: 4))
+    }
+
+    /// A 3/5 on the first of five sessions fell outside the last three, so the AI was told the
+    /// week was hard "without pain".
+    func testEarlyPainInAHardWeekIsNotCalledPainFree() {
+        let hard = WorkoutSessionFeedbackSnapshot(effort: 5, stimulus: 4, jointPain: 0, performanceRawValue: "Same")
+        let text = WorkoutEffortGovernance.guidance(forWeek: week([3]) + [hard, hard, hard, hard])
+        XCTAssertFalse(text.contains("without pain"), text)
+    }
 }

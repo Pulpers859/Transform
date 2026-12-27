@@ -909,8 +909,8 @@ extension ClaudeService {
             """
         case 4:
             return """
-            Week 4 — Deload / realization. The menu has ALREADY cut the volume for you: fewer
-            exercises and fewer sets on each. Do not cut anything further. Deload the INTENSITY
+            Week 4 — Deload / realization. The menu has ALREADY cut the volume for you: two sets
+            of each exercise. Do not cut anything further. Deload the INTENSITY
             instead — raise targetRIR (roughly 3), keep rep targets comfortably inside the
             range, and prescribe loads that stop well short of failure. Use the notes to cement
             the postural / mobility work from the analysis rather than pushing load.

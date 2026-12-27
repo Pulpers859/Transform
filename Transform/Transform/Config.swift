@@ -1068,6 +1068,9 @@ enum AppSettingsStore {
         return string(for: AppSettingsKeys.analysisAverageSleep, default: Config.defaultAnalysisAverageSleep)
     }
 
+    /// The pain note as it reads now, for planning weeks from an older saved analysis.
+    static var currentPainHistory: String { composedMedicalContext() }
+
     private static func composedMedicalContext() -> String {
         return string(for: AppSettingsKeys.analysisPainHistory, default: Config.defaultAnalysisPainHistory)
     }

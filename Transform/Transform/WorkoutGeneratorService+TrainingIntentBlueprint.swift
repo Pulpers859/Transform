@@ -145,7 +145,8 @@ extension ClaudeService {
             let allocationKey = normalizedPriorityText(canonicalPriorityAreaName(intent.area))
             let weeklyTargetsText = reconciledWeeklyTargetsText(
                 intent: intent,
-                allocation: allocationsByArea[allocationKey]
+                allocation: allocationsByArea[allocationKey],
+                trimReason: blueprint.isDeloadDose ? "for the deload week" : "by the chosen split"
             )
             return """
             - rank \(intent.rank + 1): \(intent.area) [\(intent.priorityLevel)]
@@ -181,7 +182,8 @@ extension ClaudeService {
     /// does, this renders the asked-for numbers only rather than guessing a delivered number.
     func reconciledWeeklyTargetsText(
         intent: MusclePriorityIntent,
-        allocation: BlueprintPriorityAllocation?
+        allocation: BlueprintPriorityAllocation?,
+        trimReason: String = "by the chosen split"
     ) -> String {
         let exerciseText = "\(intent.weeklyExerciseTarget) targeted exercises"
 
@@ -190,8 +192,8 @@ extension ClaudeService {
         }
 
         let daysText = reconciledIntMetric(asked: intent.weeklyDayTarget, delivered: allocation.targetFrequency, unit: "days")
-        let directSetsText = reconciledDoubleMetric(asked: intent.weeklyDirectSetTarget, delivered: allocation.directSetTarget, unit: "direct sets")
-        let stimulusText = reconciledDoubleMetric(asked: intent.weeklyStimulusTarget, delivered: allocation.weightedStimulusTarget, unit: "weighted stimulus")
+        let directSetsText = reconciledDoubleMetric(asked: intent.weeklyDirectSetTarget, delivered: allocation.directSetTarget, unit: "direct sets", trimReason: trimReason)
+        let stimulusText = reconciledDoubleMetric(asked: intent.weeklyStimulusTarget, delivered: allocation.weightedStimulusTarget, unit: "weighted stimulus", trimReason: trimReason)
 
         return "\(daysText), \(exerciseText), \(directSetsText), \(stimulusText)"
     }
@@ -203,11 +205,12 @@ extension ClaudeService {
         return "\(asked) \(unit) (trimmed to \(delivered) by the chosen split)"
     }
 
-    func reconciledDoubleMetric(asked: Double, delivered: Double, unit: String) -> String {
+    func reconciledDoubleMetric(asked: Double, delivered: Double, unit: String,
+                                trimReason: String = "by the chosen split") -> String {
         guard abs(asked - delivered) > 0.0001 else {
             return "\(formatStimulusValue(asked)) \(unit)"
         }
-        return "\(formatStimulusValue(asked)) \(unit) (trimmed to \(formatStimulusValue(delivered)) by the chosen split)"
+        return "\(formatStimulusValue(asked)) \(unit) (trimmed to \(formatStimulusValue(delivered)) \(trimReason))"
     }
 
     func blueprintContext(from blueprint: ProgramBlueprint) -> String {

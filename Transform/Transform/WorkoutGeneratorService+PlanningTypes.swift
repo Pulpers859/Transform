@@ -228,6 +228,9 @@ extension ClaudeService {
         let injuryRiskFocus: String
         let programmingNotes: [String]
         let calibration: ProgramCalibrationProfile
+        /// True once `deloadBlueprint` has cut the priority targets to the deload dose, so readers
+        /// explain and grade a deliberately light week as one.
+        var isDeloadDose: Bool = false
     }
 
     struct WeekStimulusReport {

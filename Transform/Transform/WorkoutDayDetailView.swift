@@ -494,7 +494,7 @@ struct WorkoutDayDetailView: View {
         // recovery threshold, and promises load changes nobody requested. It also let an old
         // day's card describe ratings recorded weeks AFTER the session being viewed.
         // Reads exactly the sessions that govern next week's weight suggestions
-        // (`WorkoutEffortGovernance.signal(governingWeek:)`), so the line and the suggestions
+        // (`WorkoutEffortGovernance.signal(governingWeek:)`, same rule `holdsWeights`), so the line and the suggestions
         // cannot disagree (council review 2026-11-23: this line used to promise a hold that the
         // weight suggestions never applied).
         // Only where next week is an ordinary training week (`cardLine(for:ratedWeek:blockWeeks:)`):
@@ -503,7 +503,7 @@ struct WorkoutDayDetailView: View {
         guard let program = day.program else { return nil }
         let rated = program.days.compactMap(\.ratedSessionFeedback)
         return WorkoutEffortGovernance.cardLine(
-            for: WorkoutEffortGovernance.signal(governingWeek: day.weekNumber + 1, rated: rated),
+            forWeek: rated.filter { $0.week == day.weekNumber }.sorted { $0.dayNumber < $1.dayNumber }.map(\.feedback),
             ratedWeek: day.weekNumber,
             blockWeeks: program.maxWeeks
         )
@@ -1341,6 +1341,15 @@ struct ExerciseCard: View {
         )
     }
 
+    /// The load an untouched weight box starts at. The cue's own number wins, so the box never
+    /// contradicts the sentence beside it, but only before the first set: once sets are logged the
+    /// cue is about NEXT time, and the box must keep following today's sets.
+    var startingWeight: Double? {
+        guard !isDeloadContext else { return nil }
+        let cueLoad = sessionSetLogs.isEmpty ? progressionSuggestion?.suggestedLoad : nil
+        return cueLoad ?? workingSetAnalysis.workingWeight
+    }
+
     /// Last session's assistance setting for an assisted pull-up, chin-up or dip
     /// (`AssistedProgression`); nil when that session was not assisted.
     var suggestedAssist: Double? {
@@ -1435,7 +1444,9 @@ struct ExerciseCard: View {
             performanceHistory: performanceHistory,
             currentWeek: exercise.day?.weekNumber,
             sessionRatings: sessionRatingsSignal,
-            prescribedSets: graded.prescribedSets
+            prescribedSets: graded.prescribedSets,
+            // Before the first set the cue is for today's session, not the one after it.
+            isForToday: sessionSetLogs.isEmpty
         )
         // An exercise rotated back in after two or more blocks away: its last numbers are old,
         // so hold them rather than build on them. Heuristic threshold (two 4-week blocks); not
@@ -1711,7 +1722,7 @@ struct ExerciseCard: View {
                     ExerciseRestTimerView(
                         exercise: exercise,
                         loggedSets: sessionSetLogs,
-                        suggestedWeight: isDeloadContext ? nil : (progressionSuggestion?.suggestedLoad ?? workingSetAnalysis.workingWeight),
+                        suggestedWeight: startingWeight,
                         targetRepsPlaceholder: RepRange.parse(exercise.reps)?.high,
                         // Kept on deload days (unlike the load prefill): it decides whether the row
                         // starts assisted, and the deload cue already says to use more help.
@@ -1725,7 +1736,7 @@ struct ExerciseCard: View {
                 InlineSetLogger(
                     exercise: exercise,
                     loggedSets: sessionSetLogs,
-                    suggestedWeight: isDeloadContext ? nil : (progressionSuggestion?.suggestedLoad ?? workingSetAnalysis.workingWeight),
+                    suggestedWeight: startingWeight,
                     targetRepsPlaceholder: RepRange.parse(exercise.reps)?.high,
                     // Kept on deload days (unlike the load prefill): it decides whether the row
                         // starts assisted, and the deload cue already says to use more help.
@@ -3555,8 +3566,10 @@ struct ProgressionSuggestion {
         performanceHistory: [WorkoutPerformanceLogSnapshot] = [],
         currentWeek: Int? = nil,
         sessionRatings: WorkoutEffortGovernance.Signal = .neutral,
-        prescribedSets: Int? = nil
+        prescribedSets: Int? = nil,
+        isForToday: Bool = false
     ) -> ProgressionSuggestion? {
+        let when = isForToday ? "today" : "next session"
         let key = ExerciseWeightEntry.canonicalLookupKey(exerciseName)
         let repsSignal = WorkoutProgressionEngine.effortSignal(
             for: key,
@@ -3583,9 +3596,13 @@ struct ProgressionSuggestion {
             repRange: repRange,
             effortSignal: effortSignal,
             belowFloorStreak: belowFloorStreak,
-            prescribedSets: prescribedSets
+            prescribedSets: prescribedSets,
+            exerciseName: exerciseName
         ) else { return nil }
 
+        let startingLoad = WorkoutProgressionEngine.startingLoad(for: decision, exerciseName: exerciseName)
+        // The reps that earn more load: past the range when the next step is a big jump.
+        let repGoal = decision.extendedRepGoal ?? repRange.high
         let weightText = formatWeight(decision.workingWeight)
         let nextText = formatWeight(
             WorkoutProgressionEngine.nextLoad(from: decision.workingWeight, exerciseName: exerciseName)
@@ -3607,26 +3624,35 @@ struct ProgressionSuggestion {
         let setSlots = max(judgedSlots, decision.workingSetCount)
         switch decision.kind {
         case .addLoad:
+            if WorkoutProgressionEngine.nextStepIsUnusable(from: decision.workingWeight, exerciseName: exerciseName) {
+                return ProgressionSuggestion(
+                    icon: "arrow.right.circle.fill",
+                    text: WorkoutProgressionEngine.unusableStepCue(weight: decision.workingWeight),
+                    color: TFColor.info
+                )
+            }
             if decision.workingSetCount > 0 && decision.ceilingSetCount < setSlots {
                 return ProgressionSuggestion(
                     icon: "arrow.up.circle.fill",
                     text: isBodyweight
-                        ? "Add load — \(decision.ceilingSetCount) of \(setsLabel(setSlots)) hit \(repRange.high) \(atLoad). Add ~\(nextText) lb external (ankle weight or dumbbell) next session"
-                        : "Add load — \(decision.ceilingSetCount) of \(setsLabel(setSlots)) hit \(repRange.high) \(atLoad). Try \(nextText) lb next session",
-                    color: TFColor.success
+                        ? "Add load — \(decision.ceilingSetCount) of \(setsLabel(setSlots)) hit \(repGoal) \(atLoad). Add ~\(nextText) lb external (ankle weight or dumbbell) \(when)"
+                        : "Add load — \(decision.ceilingSetCount) of \(setsLabel(setSlots)) hit \(repGoal) \(atLoad). Try \(nextText) lb \(when)",
+                    color: TFColor.success,
+                    suggestedLoad: startingLoad
                 )
             }
             return ProgressionSuggestion(
                 icon: "arrow.up.circle.fill",
                 text: {
                     if isBodyweight {
-                        return "Bodyweight is maxing the rep range — add ~\(nextText) lb external (ankle weight or dumbbell) next session"
+                        return "Bodyweight is maxing the rep range — add ~\(nextText) lb external (ankle weight or dumbbell) \(when)"
                     }
                     return decision.usedPerSetEvidence
-                        ? "Add load — \(weightText) lb felt complete. Try \(nextText) lb next session"
-                        : "Increase to \(nextText) lb next session"
+                        ? "Add load — \(weightText) lb felt complete. Try \(nextText) lb \(when)"
+                        : "Increase to \(nextText) lb \(when)"
                 }(),
-                color: TFColor.success
+                color: TFColor.success,
+                suggestedLoad: startingLoad
             )
         case .holdBelowRange:
             let reps = decision.lowestJudgedReps ?? decision.minimumWorkingReps ?? repRange.low
@@ -3667,7 +3693,8 @@ struct ProgressionSuggestion {
             return ProgressionSuggestion(
                 icon: "arrow.down.circle.fill",
                 text: "Drop to \(easierText) lb — \(decision.belowFloorStreak) sessions in a row at \(weightText) lb had sets under \(repRange.low) reps",
-                color: TFColor.warning
+                color: TFColor.warning,
+                suggestedLoad: startingLoad
             )
         case .holdForRecovery:
             return ProgressionSuggestion(
@@ -3685,11 +3712,19 @@ struct ProgressionSuggestion {
                 let stay = isBodyweight ? "Stay at bodyweight" : "Stay at \(weightText) lb"
                 let every = judgedSlots == 2 ? "both" : "all \(judgedSlots)"
                 let target = majority >= judgedSlots
-                    ? "get \(every) sets to \(repRange.high) reps here"
-                    : "do all \(judgedSlots) sets here, \(majority) of them for \(repRange.high) reps,"
+                    ? "get \(every) sets to \(repGoal) reps here"
+                    : "do all \(judgedSlots) sets here, \(majority) of them for \(repGoal) reps,"
                 return ProgressionSuggestion(
                     icon: "arrow.right.circle.fill",
                     text: "\(stay): \(target) before adding",
+                    color: TFColor.info
+                )
+            }
+            if let goal = decision.extendedRepGoal {
+                return ProgressionSuggestion(
+                    icon: "arrow.right.circle.fill",
+                    text: WorkoutProgressionEngine.extendedRepCue(
+                        weight: decision.workingWeight, repRange: repRange, goal: goal, exerciseName: exerciseName),
                     color: TFColor.info
                 )
             }
@@ -3706,7 +3741,7 @@ struct ProgressionSuggestion {
             let reps = decision.minimumWorkingReps ?? repRange.low
             let text = decision.workingSetCount > 0
                 ? "On track \(atLoad) — build all sets to \(repRange.high) reps (lowest was \(reps))"
-                : "On track — aim for \(reps + 1)-\(repRange.high) reps next session"
+                : "On track — aim for \(reps + 1)-\(repRange.high) reps \(when)"
             return ProgressionSuggestion(
                 icon: "arrow.right.circle.fill",
                 text: text,

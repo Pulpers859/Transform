@@ -1,0 +1,92 @@
+import Foundation
+@testable import Transform
+
+/// Small synthetic lifters for whole-week planning tests. No owner data.
+@MainActor
+enum PlanningPersonaFixtures {
+    struct Lifter {
+        let name: String
+        let days: Int
+        let priorities: [(area: String, level: String, styles: [String])]
+        var painHistory = ""
+        var writtenInjuryNotes = ""
+    }
+
+    /// The five shapes `UserJourneySimulationTests` runs, plus the owner's.
+    static let lifters: [Lifter] = [
+        Lifter(name: "six-day back", days: 6, priorities: [("Back", "High", ["Pull", "Upper"]), ("Rear Deltoids", "Medium", ["Pull", "Upper"])]),
+        Lifter(name: "four-day chest", days: 4, priorities: [("Chest", "High", ["Push", "Upper"]), ("Quads", "Medium", ["Legs", "Lower"])]),
+        Lifter(name: "five-day hamstrings", days: 5, priorities: [("Hamstrings", "High", ["Legs", "Lower"]), ("Lats", "Medium", ["Pull", "Upper"])]),
+        Lifter(name: "five-day side delts", days: 5, priorities: [("Lateral Deltoids", "High", ["Push", "Upper"]), ("Calves", "Medium", ["Legs", "Lower"])]),
+        Lifter(name: "four-day arms", days: 4, priorities: [("Biceps", "High", ["Pull", "Arms"]), ("Triceps", "High", ["Push", "Arms"])]),
+        Lifter(name: "owner-shaped", days: 5, priorities: [("Upper Chest", "High", ["Push", "Upper"]),
+                                                           ("Lateral Deltoids", "High", ["Push", "Upper", "Arms"]),
+                                                           ("Core/Abs", "Medium", ["Upper", "Legs"])])
+    ]
+
+    static func analysis(_ lifter: Lifter) -> BodyAnalysisResult {
+        BodyAnalysisResult(
+            overallAssessment: "Synthetic lifter.", trainingAssessment: "", nutritionAssessment: "",
+            recoveryRiskAssessment: "", adherenceAssessment: "", analysisLimitations: "",
+            inputContext: AnalysisInputContext(
+                profile: AnalysisProfileSnapshot(
+                    age: "", sex: "", build: "", height: "", currentWeight: "",
+                    occupation: "", trainingFrequency: "", trainingAge: "",
+                    equipmentAccess: "", averageSleep: "", painHistory: lifter.painHistory,
+                    activityLevel: "", primaryGoal: "", lifestyleConstraints: ""
+                ),
+                checkIn: nil,
+                progress: nil
+            ),
+            regionBreakdown: [], topLeverageChange: "", priorityMuscles: lifter.priorities.map(\.area),
+            workoutRecommendations: [], dietRecommendations: [], posturalNotes: "", estimatedBodyFat: "",
+            metabolicHealthNotes: "", psychologicalInsights: "", injuryRiskNotes: lifter.writtenInjuryNotes,
+            macroTargets: nil,
+            structuredTrainingIntent: StructuredTrainingIntent(
+                splitRecommendation: lifter.days >= 6 ? "Push / Pull / Legs" : "Upper / Lower",
+                weeklyTrainingDays: lifter.days,
+                priorities: lifter.priorities.map {
+                    StructuredTrainingPriority(
+                        area: $0.area, priorityLevel: $0.level, rationale: "Synthetic.",
+                        weeklyDayTarget: $0.level == "High" ? 2 : 1, weeklyExerciseTarget: $0.level == "High" ? 3 : 2,
+                        preferredStyles: $0.styles, preferredMovementPatterns: [],
+                        volumeBias: $0.level == "High" ? "High" : "Moderate", directWorkBias: "Direct emphasis")
+                },
+                programmingNotes: [])
+        )
+    }
+
+    struct PlannedWeek {
+        let blueprint: ClaudeService.ProgramBlueprint
+        let menus: [[ClaudeService.PreSelectedExercise]]
+        let days: [WorkoutDayResponse]
+        var names: Set<String> { Set(menus.joined().map(\.exerciseName)) }
+    }
+
+    /// Weeks 1 to 4 as the live planner builds them, each planned from the one before.
+    static func block(_ lifter: Lifter, service: ClaudeService,
+                      history: ClaudeService.ExerciseHistoryContext? = nil) -> [PlannedWeek] {
+        let result = analysis(lifter)
+        let intent = service.trainingIntentPlan(from: result)
+        var previous: [WorkoutDayResponse]?
+        return (1...4).map { week in
+            let plan = service.preSelectedExercisePlan(
+                for: service.programBlueprint(for: intent, weekNumber: week), trainingIntent: intent, weekNumber: week,
+                previousWeekDays: previous, exerciseHistory: service.exerciseHistory(history, addingPainNamedIn: result))
+            let days = plan.menus.indices.map { index in
+                WorkoutDayResponse(
+                    dayNumber: (week - 1) * 7 + index + 1,
+                    dayName: plan.blueprint.dayPlans[index].style, muscleGroups: "",
+                    isRestDay: plan.menus[index].isEmpty, notes: "",
+                    exercises: plan.menus[index].map { item in
+                        WorkoutExerciseResponse(
+                            exerciseName: item.exerciseName, sets: item.prescribedSets,
+                            reps: service.proceduralRepRange(for: week, exerciseName: item.exerciseName, muscleTarget: item.muscleTarget),
+                            tempo: "2-0-1-0", restSeconds: 90, notes: "Control each rep.", muscleTarget: item.muscleTarget)
+                    })
+            }
+            previous = days
+            return PlannedWeek(blueprint: plan.blueprint, menus: plan.menus, days: days)
+        }
+    }
+}
