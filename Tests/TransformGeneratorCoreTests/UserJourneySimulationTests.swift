@@ -1190,9 +1190,9 @@ final class UserJourneySimulationTests: XCTestCase {
         }
         let vertical = locations.filter { matches($0, patterns: service.verticalPullPatterns) }
         let rows = locations.filter { matches($0, patterns: service.horizontalPullPatterns) }
-        XCTAssertEqual(vertical.reduce(0) { $0 + baseline[$1.0][$1.1].prescribedSets }, 8,
-            "Measured 3a62fd0 deload: fractional Lats funding raises vertical work from seven to eight; row balance remains unresolved")
-        XCTAssertEqual(rows.reduce(0) { $0 + baseline[$1.0][$1.1].prescribedSets }, 3)
+        XCTAssertEqual(vertical.reduce(0) { $0 + baseline[$1.0][$1.1].prescribedSets }, 6,
+            "Measured at ac0c12c, two sets a lift: three vertical pulls against one row; row balance remains unresolved")
+        XCTAssertEqual(rows.reduce(0) { $0 + baseline[$1.0][$1.1].prescribedSets }, 2)
         let originalTotal = baseline.joined().reduce(0) { $0 + $1.prescribedSets }
         var trialCount = 0
         for donor in vertical where baseline[donor.0][donor.1].prescribedSets > 1 {
@@ -1210,7 +1210,7 @@ final class UserJourneySimulationTests: XCTestCase {
                 let decision = service.compareAllocatedDoseOnly(candidate, baseline: baseline,
                     blueprint: blueprint, weekNumber: 4)
                 guard case .rejected(.roleDose) = decision else {
-                    XCTFail("A transfer below donor floor or above the row's three-set ceiling must fail: \(decision)")
+                    XCTFail("A transfer below donor floor or above the row's two-set deload ceiling must fail: \(decision)")
                     continue
                 }
                 // Diagnostic trial only: even dose preservation is not permission to change deload policy.
@@ -1293,7 +1293,7 @@ final class UserJourneySimulationTests: XCTestCase {
                       !existing.contains(ExerciseWeightEntry.canonicalLookupKey(entry.name)) else { continue }
                 guard appearanceTrials < maximumAppearanceTrials else { appearanceLimitReached = true; break appearanceSearch }
                 appearanceTrials += 1
-                let floor = service.minimumSetFloor(forExerciseName: entry.name, muscleTarget: entry.target)
+                let floor = min(2, service.minimumSetFloor(forExerciseName: entry.name, muscleTarget: entry.target))
                 var candidate = baseline
                 candidate[day].append(.init(exerciseName: entry.name, muscleTarget: entry.target,
                     movementPattern: metadata.movementPattern,
@@ -1323,7 +1323,8 @@ final class UserJourneySimulationTests: XCTestCase {
                 XCTAssertEqual(ceiling, 5)
                 if entry.name == "Single-Arm Dumbbell Row" {
                     XCTAssertEqual(dose, .rejected(.weeklyPriority(area: "Lats")))
-                    XCTAssertFalse(findings.isEmpty)
+                    // Findings are reported below, not pinned: at two sets a lift the extra row lands
+                    // inside the validator's overshoot tolerance and also repairs the row warning.
                 } else {
                     XCTAssertEqual(dose, .dosePreserved(improvesMaintenanceMinimum: false))
                     XCTAssertTrue(findings.isEmpty, "\(findings)")
@@ -1344,7 +1345,8 @@ final class UserJourneySimulationTests: XCTestCase {
                     let allocatedFindings = service.validateWeekResponse(delivered, dayStart: 22, dayEnd: 28,
                         previousWeekDays: weeks[2].days, blueprint: blueprint, expectedExerciseMenus: allocated)
                     XCTAssertEqual(admission, .deloadPolicy)
-                    XCTAssertNotEqual(signature(allocated), signature(candidate), "Fresh allocation disagreed in the measured baseline")
+                    // With every deload lift at two sets a fresh allocation has nothing to redistribute.
+                    XCTAssertEqual(signature(allocated), signature(candidate))
                     XCTAssertTrue(allocatedFindings.isEmpty, "\(allocatedFindings)")
                     report.append("ROW_APPEARANCE_REALLOCATION day=\(day + 1) name=\(entry.name) admission=\(admission) exactCandidatePreserved=\(signature(allocated) == signature(candidate)) findings=\(allocatedFindings) menus=\(signature(allocated)); not permission to exceed deload ceiling")
                 }
@@ -2062,8 +2064,10 @@ final class UserJourneySimulationTests: XCTestCase {
                         let pattern = service.exerciseMetadata(for: exercise).movementPattern
                         return service.verticalPullPatterns.contains(pattern) || service.horizontalPullPatterns.contains(pattern)
                     }.map { "\($0.exerciseName)|\($0.sets)|\($0.muscleTarget)" }.sorted()
-                    XCTAssertEqual(pulls, ["Pull-Up (Weighted or Assisted)|3|Lats", "Lat Pulldown|2|Lats",
-                        "Chest-Supported Row|3|Upper Back", "Seated Cable Row|2|Mid Back"].sorted(),
+                    // The deload keeps the same four pulls at two sets each (DEL-001, 2026-12-27).
+                    let heavy = MesocyclePhase.isDeloadWeek(weekNumber) ? 2 : 3
+                    XCTAssertEqual(pulls, ["Pull-Up (Weighted or Assisted)|\(heavy)|Lats", "Lat Pulldown|2|Lats",
+                        "Chest-Supported Row|\(heavy)|Upper Back", "Seated Cable Row|2|Mid Back"].sorted(),
                         "Chest-accounting correction must not damage the established pulling plan in week \(weekNumber)")
                     XCTAssertFalse(week.findings.contains { $0.contains("The week's back work") })
                 }

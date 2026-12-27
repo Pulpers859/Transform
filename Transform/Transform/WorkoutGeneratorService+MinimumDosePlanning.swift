@@ -238,9 +238,14 @@ extension ClaudeService {
             for index in candidate[day].indices {
                 let slot = candidate[day][index], cost = accounting.exercises[day][index]
                 let prime = blueprint.priorityAllocations.indices.contains { cost.unitDirect[$0] > 0 && cost.qualityScore[$0] == 30 }
+                // The deload is two sets of everything: no three-set floor for main lifts and no
+                // four-set allowance for priorities, matching the allocator (DEL-001).
+                let isDeload = MesocyclePhase.isDeloadWeek(weekNumber)
+                let floor = isDeload ? min(cost.setFloor, 2) : cost.setFloor
                 let ceiling = max(proceduralSets(for: weekNumber, exerciseName: slot.exerciseName,
-                    muscleTarget: slot.muscleTarget, goalPolicy: blueprint.calibration.goalPolicy), prime ? 4 : 0)
-                guard slot.prescribedSets >= cost.setFloor, slot.prescribedSets <= ceiling else {
+                    muscleTarget: slot.muscleTarget, goalPolicy: blueprint.calibration.goalPolicy),
+                    prime && !isDeload ? 4 : 0)
+                guard slot.prescribedSets >= floor, slot.prescribedSets <= ceiling else {
                     return .rejected(.roleDose(day: day, exercise: index))
                 }
             }

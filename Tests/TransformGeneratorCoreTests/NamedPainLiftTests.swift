@@ -105,26 +105,28 @@ final class NamedPainLiftTests: XCTestCase {
     }
 
     /// End to end: the lift is gone from all four weeks and the arms are still trained.
-    func testANamedLiftStaysOutOfTheWholeBlock() {
-        var lifter = PlanningPersonaFixtures.lifters[4]
-        let before = PlanningPersonaFixtures.block(lifter, service: service)
-        XCTAssertTrue(before[0].names.contains(skull), "Premise: this lifter is given skull crushers without a note")
+    func testAPainfulLiftStaysOutOfTheWholeBlock() { assertAbsent(note: "Skull crushers hurt my elbow") }
 
-        for note in ["Skull crushers hurt my elbow", "Occasional elbow discomfort on skull crushers."] {
-            lifter.painHistory = note
-            for (index, week) in PlanningPersonaFixtures.block(lifter, service: service).enumerated() {
-                XCTAssertFalse(week.names.contains(skull), "\(note) week \(index + 1)")
-                let triceps = week.days.flatMap(\.exercises).reduce(0) { $0 + service.directSetCredit(for: $1, area: "Triceps") }
-                XCTAssertGreaterThanOrEqual(triceps, index == 3 ? 6 : 10, "\(note) week \(index + 1): triceps still trained")
-                XCTAssertTrue(week.menus.filter { !$0.isEmpty }.allSatisfy { (5...6).contains($0.count) }, "\(note) week \(index + 1)")
-            }
+    func testAnOccasionallySoreLiftGivesWayToAnAlternative() {
+        assertAbsent(note: "Occasional elbow discomfort on skull crushers.")
+    }
+
+    private func assertAbsent(note: String) {
+        var lifter = PlanningPersonaFixtures.lifters[4]
+        lifter.painHistory = note
+        for (index, week) in PlanningPersonaFixtures.block(lifter, service: service).enumerated() {
+            XCTAssertFalse(week.names.contains(skull), "week \(index + 1)")
+            let triceps = week.days.flatMap(\.exercises).reduce(0) { $0 + service.directSetCredit(for: $1, area: "Triceps") }
+            XCTAssertGreaterThanOrEqual(triceps, index == 3 ? 6 : 10, "week \(index + 1): triceps still trained")
+            XCTAssertTrue(week.menus.filter { !$0.isEmpty }.allSatisfy { (5...6).contains($0.count) }, "week \(index + 1)")
         }
     }
 
     /// A lift named after week 1 leaves week 2, even though weeks otherwise carry over.
     func testANoteAddedMidBlockRemovesACarriedOverLift() throws {
         let lifter = PlanningPersonaFixtures.lifters[4]
-        let weekOne = PlanningPersonaFixtures.block(lifter, service: service)[0]
+        let weekOne = PlanningPersonaFixtures.block(lifter, service: service, weeks: 1)[0]
+        XCTAssertTrue(weekOne.names.contains(skull), "Premise: this lifter is given skull crushers without a note")
         let current = PlanningPersonaFixtures.analysis(lifter).withPainHistory("Skull crushers hurt my elbow")
         XCTAssertEqual(current.inputContext?.profile.painHistory, "Skull crushers hurt my elbow")
         let intent = service.trainingIntentPlan(from: current)

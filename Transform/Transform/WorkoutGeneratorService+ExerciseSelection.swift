@@ -1560,7 +1560,12 @@ extension ClaudeService {
         // Everyday words the elbow, back and knee list already had, plus "cranky", which the app's
         // own check-in example uses. Read only from sentences that do not deny the problem, since
         // "dips don't hurt my shoulder" is the opposite of a report.
-        let saysItPlainly = normalized
+        //
+        // Checked last and only for a report that names the shoulder: this runs inside the
+        // catalogue's sort comparators, once per exercise per comparison.
+        guard namesTheJoint else { return false }
+        if namesAProblem { return true }
+        return normalized
             .components(separatedBy: CharacterSet(charactersIn: ".;!?\n\r"))
             .contains { sentence in
                 containsAny(sentence, keywords: ["shoulder", "deltoid", "delt"])
@@ -1570,7 +1575,6 @@ extension ClaudeService {
                         "constrained", "restrained"
                     ])
             }
-        return namesTheJoint && (namesAProblem || saysItPlainly)
     }
 
     // MARK: - Week-over-Week Plan Diff
@@ -2304,10 +2308,15 @@ extension ClaudeService {
             avoidedExercises: avoidedExercises
         )
         menuPlanningTrace?("lowerKneeAnchor", balancedMenus)
+        let heldMenus = MesocyclePhase.isDeloadWeek(weekNumber)
+            ? holdingLastWeeksLifts(balancedMenus, blueprint: blueprint, previousWeekDays: previousWeekDays ?? [],
+                                    excluding: avoidedExercises.union(deprioritizedExercises))
+            : balancedMenus
+        if MesocyclePhase.isDeloadWeek(weekNumber) { menuPlanningTrace?("deloadContinuity", heldMenus) }
         // Last, so every movement any pass above appended is placed in the session by its role
         // rather than simply landing at the end of the day.
         let orderedMenus = reorderedMenusForSessionFlow(
-            balancedMenus,
+            heldMenus,
             blueprint: blueprint,
             trainingIntent: trainingIntent,
             lockedPrefixCounts: lockedPrefixCounts
@@ -2367,6 +2376,68 @@ extension ClaudeService {
         corePlanningReport?(finalized.plan, coreFinalized)
         menuPlanningTrace?("finalized", coreFinalized.plan.menus)
         return coreFinalized.plan
+    }
+
+    // MARK: - Deload Continuity (menu-level)
+
+    /// Swaps any lift the deload introduced for one trained the week before with the same primary
+    /// muscles.
+    ///
+    /// The day's lineup already starts from last week's (`blockRotationInput`), but the coverage and
+    /// priority passes after it choose from the full catalogue, and put a new pressdown and a new
+    /// lateral raise into two of six simulated deloads. Same primary muscles means the swap cannot
+    /// change any muscle's or priority's direct sets. A slot with no such lift is left alone:
+    /// covering the muscle outranks familiarity.
+    /// Pinned by DeloadDoseTests.
+    func holdingLastWeeksLifts(
+        _ menus: [[PreSelectedExercise]],
+        blueprint: ProgramBlueprint,
+        previousWeekDays: [WorkoutDayResponse],
+        excluding excludedKeys: Set<String>
+    ) -> [[PreSelectedExercise]] {
+        func key(_ name: String) -> String { ExerciseWeightEntry.canonicalLookupKey(name) }
+        func primaryAreas(_ name: String, _ target: String) -> Set<String> {
+            Set(exerciseMetadata(forExerciseName: name, muscleTarget: target).primaryAreas.map(normalizedPriorityText))
+        }
+        let lastWeek = previousWeekDays.flatMap(\.exercises)
+        let lastWeekKeys = Set(lastWeek.map { key($0.exerciseName) })
+        guard !lastWeekKeys.isEmpty else { return menus }
+
+        var updated = menus
+        for day in updated.indices where blueprint.dayPlans.indices.contains(day) {
+            let style = canonicalTrainingStyle(blueprint.dayPlans[day].style)
+            for slot in updated[day].indices where !lastWeekKeys.contains(key(updated[day][slot].exerciseName)) {
+                let added = updated[day][slot]
+                let areas = primaryAreas(added.exerciseName, added.muscleTarget)
+                var others = updated[day].map { (name: $0.exerciseName, target: $0.muscleTarget) }
+                others.remove(at: slot)
+                let candidates = lastWeek.filter { candidate in
+                    let candidateKey = key(candidate.exerciseName)
+                    return !excludedKeys.contains(candidateKey)
+                        && !others.contains { key($0.name) == candidateKey }
+                        && primaryAreas(candidate.exerciseName, candidate.muscleTarget) == areas
+                        && exerciseMatchesDayStyle(candidate, style: style)
+                        && dayPatternCapAllows(candidateName: candidate.exerciseName,
+                                               candidateTarget: candidate.muscleTarget, in: others)
+                        && !reportedShoulderPainImplicates(exerciseName: candidate.exerciseName,
+                                                           muscleTarget: candidate.muscleTarget,
+                                                           injuryRiskFocus: blueprint.injuryRiskFocus)
+                }
+                // One not already used this week first, so the deload keeps last week's variety.
+                let planned = Set(updated.joined().map { key($0.exerciseName) })
+                guard let familiar = candidates.first(where: { !planned.contains(key($0.exerciseName)) })
+                        ?? candidates.first else { continue }
+                updated[day][slot] = PreSelectedExercise(
+                    exerciseName: familiar.exerciseName,
+                    muscleTarget: familiar.muscleTarget,
+                    movementPattern: exerciseMetadata(forExerciseName: familiar.exerciseName,
+                                                      muscleTarget: familiar.muscleTarget).movementPattern,
+                    role: proceduralExerciseRole(for: familiar.exerciseName, muscleTarget: familiar.muscleTarget),
+                    prescribedSets: added.prescribedSets
+                )
+            }
+        }
+        return updated
     }
 
     // MARK: - Lower-Session Knee-Dominant Anchor (menu-level)

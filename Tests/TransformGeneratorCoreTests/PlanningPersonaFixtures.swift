@@ -63,13 +63,14 @@ enum PlanningPersonaFixtures {
         var names: Set<String> { Set(menus.joined().map(\.exerciseName)) }
     }
 
-    /// Weeks 1 to 4 as the live planner builds them, each planned from the one before.
-    static func block(_ lifter: Lifter, service: ClaudeService,
+    /// Weeks 1 to `weeks` as the live planner builds them, each planned from the one before.
+    /// Planning is the slow part of these tests, so ask for no more weeks than the test reads.
+    static func block(_ lifter: Lifter, service: ClaudeService, weeks: Int = 4,
                       history: ClaudeService.ExerciseHistoryContext? = nil) -> [PlannedWeek] {
         let result = analysis(lifter)
         let intent = service.trainingIntentPlan(from: result)
         var previous: [WorkoutDayResponse]?
-        return (1...4).map { week in
+        return (1...weeks).map { week in
             let plan = service.preSelectedExercisePlan(
                 for: service.programBlueprint(for: intent, weekNumber: week), trainingIntent: intent, weekNumber: week,
                 previousWeekDays: previous, exerciseHistory: service.exerciseHistory(history, addingPainNamedIn: result))
