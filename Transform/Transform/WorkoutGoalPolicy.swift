@@ -54,7 +54,7 @@ nonisolated struct WorkoutGoalPolicy: Codable, Equatable {
     var coachingGuidance: String {
         switch mode {
         case .fatLoss:
-            return "Fat-loss goal: retain muscle and training performance. Keep starting priority targets; Weeks 2-3 retain Week 1 role-set allowances instead of calendar-only additions. This does not guarantee identical weekly totals when exercises change. Keep exercise-appropriate reps, rest and performance-earned load progression; do not turn lifting into light-weight circuits. Maintaining performance can be a useful outcome. A goal is not proof of a calorie deficit or poor recovery."
+            return "Fat-loss goal: retain muscle and training performance. Keep starting priority targets; Weeks 2-3 retain Week 1 role-set allowances instead of calendar-only additions. This does not guarantee identical weekly totals when exercises change. Keep the printed rep ranges, exercise-appropriate rest and performance-earned load progression; do not turn lifting into light-weight circuits. Maintaining performance can be a useful outcome. A goal is not proof of a calorie deficit or poor recovery."
         case .muscleGain:
             return "Muscle-building goal: pursue recoverable hypertrophy with the existing phased set allowances inside the shared budgets. Load and rep increases remain earned through logged performance, not guaranteed by the calendar or a calorie surplus."
         case nil:

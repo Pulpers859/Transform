@@ -28,6 +28,8 @@ struct WorkoutProgressionLookup {
     /// `signal(governingWeek:)`); "protect recovery" holds every weight suggestion for this
     /// one week, the same rule the day cards apply.
     var sessionRatings: WorkoutEffortGovernance.Signal = .neutral
+    /// Display names, for lifts with a log but no summary entry.
+    var namesByKey: [String: String] = [:]
 }
 
 extension WorkoutProgressionLookup {
@@ -69,7 +71,9 @@ extension WorkoutProgressionLookup {
             ranges[key] = range
         }
         self.init(snapshots: snapshots, repRangesByKey: ranges, prescribedSetsByKey: sets,
-                  targetWeek: targetWeek, sessionRatings: sessionRatings)
+                  targetWeek: targetWeek, sessionRatings: sessionRatings,
+                  namesByKey: Dictionary(performanceLogs.map { ($0.canonicalExerciseKey, $0.exerciseName) },
+                                         uniquingKeysWith: { first, _ in first }))
     }
 }
 
@@ -80,32 +84,60 @@ extension ClaudeService {
         let lastRange: RepRange?
         /// "3 days ago, 22.5 lb x 11/10/9, RIR 2; beat the target". Facts, never an instruction.
         let facts: String
-        /// nil in a deload week and after `longBreakWeeks` away, where the card gives no
-        /// "add load" either.
+        /// nil for assisted sets, in a deload week, and after `longBreakWeeks` away, where the card
+        /// gives no "add load" either.
         let verdict: ExerciseProgressionVerdict?
+    }
+
+    /// The Last/Best summary of one lift, as a plain value: nothing here can be saved.
+    private struct LiftSummary {
+        let key: String
+        let exerciseName: String
+        let loggedAt: Date
+        let weightLbs: Double
+        let repsCompleted: Int?
+        /// The newest session of any kind, assisted ones included.
+        var newest: Date
     }
 
     /// The card's "returning" threshold (`WorkoutDayDetailView.progressionSuggestion`).
     static let longBreakWeeks = 8
 
     /// One record per logged lift, newest first. `entries` must be newest first.
+    ///
+    /// A session done entirely on an assistance machine writes a log but no summary entry
+    /// (`AssistedProgression.summarySets`), so lifts are found from both.
     func loggedLifts(from entries: [ExerciseWeightEntry], lookup: WorkoutProgressionLookup, now: Date = .now) -> [LoggedLift] {
         let byKey = Dictionary(grouping: lookup.snapshots, by: \.canonicalExerciseKey)
-        var seen = Set<String>()
-        return entries.compactMap { entry in
-            let key = entry.canonicalExerciseKey
-            guard seen.insert(key).inserted else { return nil }
+        var summaries: [String: LiftSummary] = [:]
+        for entry in entries where summaries[entry.canonicalExerciseKey] == nil {
+            summaries[entry.canonicalExerciseKey] = LiftSummary(
+                key: entry.canonicalExerciseKey, exerciseName: entry.exerciseName, loggedAt: entry.loggedAt,
+                weightLbs: entry.weightLbs, repsCompleted: entry.repsCompleted,
+                newest: entry.loggedAt)
+        }
+        for (key, name) in lookup.namesByKey {
+            guard let newest = byKey[key]?.map(\.loggedAt).max() else { continue }
+            var summary = summaries[key] ?? LiftSummary(
+                key: key, exerciseName: name, loggedAt: newest, weightLbs: 0, repsCompleted: nil, newest: newest)
+            summary.newest = max(summary.newest, newest)
+            summaries[key] = summary
+        }
+        let ordered = summaries.values.sorted { $0.newest != $1.newest ? $0.newest > $1.newest : $0.key < $1.key }
+        return ordered.compactMap { entry -> LoggedLift? in
+            let key = entry.key
             let snapshots = byKey[key] ?? []
             // Same session `latestUsableSetLogs` picks, so the date belongs to the sets shown.
             let session = snapshots.filter { !$0.setLogs.isEmpty }.max { $0.loggedAt < $1.loggedAt }
+            let isAssisted = session.map { AssistedProgression.workingSets($0.setLogs) != nil } ?? false
             guard session != nil || entry.repsCompleted != nil || entry.weightLbs > 0 else { return nil }
 
             let range = lookup.repRangesByKey[key]
-            let weeksAway = Calendar.current.dateComponents([.weekOfYear], from: entry.loggedAt, to: now).weekOfYear ?? 0
+            let weeksAway = Calendar.current.dateComponents([.weekOfYear], from: isAssisted ? (session?.loggedAt ?? entry.loggedAt) : entry.loggedAt, to: now).weekOfYear ?? 0
             let isBackAfterBreak = weeksAway >= Self.longBreakWeeks
             let isDeload = lookup.targetWeek.map { MesocyclePhase.isDeloadWeek($0) } ?? false
             var verdict: ExerciseProgressionVerdict?
-            if let range, entry.weightLbs > 0, !isBackAfterBreak, !isDeload,
+            if let range, entry.weightLbs > 0, !isAssisted, !isBackAfterBreak, !isDeload,
                let decision = progressionDecision(for: entry, range: range, snapshots: snapshots, lookup: lookup) {
                 verdict = ExerciseProgressionVerdict(
                     canonicalKey: key, exerciseName: entry.exerciseName, kind: decision.kind,
@@ -121,10 +153,10 @@ extension ClaudeService {
     }
 
     /// The same decision the exercise card shows, from the same helpers.
-    private func progressionDecision(for entry: ExerciseWeightEntry, range: RepRange,
+    private func progressionDecision(for entry: LiftSummary, range: RepRange,
                                      snapshots: [WorkoutPerformanceLogSnapshot],
                                      lookup: WorkoutProgressionLookup) -> WorkoutProgressionDecision? {
-        let key = entry.canonicalExerciseKey
+        let key = entry.key
         let sets = WorkoutProgressionEngine.latestUsableSetLogs(for: key, from: snapshots)
         let streak = WorkingSetAnalysis.analyze(sets).workingWeight.map {
             WorkoutProgressionEngine.belowFloorStreak(
@@ -156,7 +188,7 @@ extension ClaudeService {
         }
     }
 
-    private static func resultText(entry: ExerciseWeightEntry, sets: [SetLogEntry]) -> String {
+    private static func resultText(entry: LiftSummary, sets: [SetLogEntry]) -> String {
         if let assisted = AssistedProgression.workingSets(sets) {
             return "assisted (\(formatWeight(assisted.assist)) lb of help) x "
                 + assisted.sets.map { String($0.repsCompleted) }.joined(separator: "/")
@@ -192,8 +224,8 @@ extension ClaudeService {
     /// Puts each lift's history and rep range on its menu slot.
     ///
     /// A lift with a logged rep range keeps it, on every day it appears and across blocks. In week 1
-    /// a range more than one band from the lift's usual one goes back to the usual range, so one odd
-    /// choice cannot last forever. New lifts and carries have no locked range; the AI picks those.
+    /// a single number ("10", where one missed rep is a miss) or a range more than one band from the
+    /// lift's usual one goes back to the usual range, so one odd choice cannot last forever. New lifts and carries have no locked range; the AI picks those.
     func lockingRepRanges(in menus: [[PreSelectedExercise]], lifts: [LoggedLift], weekNumber: Int) -> [[PreSelectedExercise]] {
         let byKey = Dictionary(lifts.map { ($0.canonicalKey, $0) }, uniquingKeysWith: { first, _ in first })
         return menus.map { menu in
@@ -204,7 +236,7 @@ extension ClaudeService {
                 guard var range = lift.lastRange, slot.movementPattern != "Carry" else { return locked }
                 let usual = proceduralRepRange(for: weekNumber, exerciseName: slot.exerciseName, muscleTarget: slot.muscleTarget)
                 if weekNumber == 1, let usualRange = RepRange.parse(usual),
-                   WorkoutLoadTranslation.bandJump(from: range, to: usualRange) > 1 {
+                   range.low == range.high || WorkoutLoadTranslation.bandJump(from: range, to: usualRange) > 1 {
                     range = usualRange
                 }
                 locked.repRange = range.low == range.high ? "\(range.low)" : "\(range.low)-\(range.high)"
@@ -215,8 +247,9 @@ extension ClaudeService {
 
     /// Verdicts for the note check, for lifts in this week, newest first.
     ///
-    /// Still at most ten, on purpose: a finding there buys a second paid AI call. The range check
-    /// that shares the list cannot fire on a locked lift, because the app stamps the range.
+    /// Still at most ten, on purpose: the check guesses from wording, and a wrong guess shows the
+    /// lifter a warning. The range check that shares the list cannot fire on a locked lift, because
+    /// the app stamps the range.
     func progressionVerdicts(for menus: [[PreSelectedExercise]], lifts: [LoggedLift]) -> [ExerciseProgressionVerdict] {
         var rangeByKey: [String: RepRange] = [:]
         var inWeek = Set<String>()

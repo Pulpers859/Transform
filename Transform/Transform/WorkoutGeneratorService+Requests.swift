@@ -338,7 +338,7 @@ extension ClaudeService {
             // validator's range check both tolerate 5, deliberately, because replay JSON and
             // pre-field programs decode through them; the SCHEMA is the binding constraint on
             // what a live call may produce, so the prompt follows the schema, not the decoder.
-            rules.append("- Set `targetRIR` on each flagged exercise to a whole number from 0 to 4 that matches the rep range you prescribed: a range meant to be taken close to failure needs a low value, a range programmed with reserve needs a higher one. State effort only in that field, never in the note.")
+            rules.append("- Set `targetRIR` on each flagged exercise to a whole number from 0 to 4 that matches its rep range: a range meant to be taken close to failure needs a low value, a range programmed with reserve needs a higher one. State effort only in that field, never in the note.")
         }
 
         return rules.joined(separator: "\n")
@@ -808,7 +808,7 @@ extension ClaudeService {
 
     func phaseGuidance(for weekNumber: Int, goalPolicy: WorkoutGoalPolicy? = nil) -> String {
         if goalPolicy?.mode == .fatLoss && (2...3).contains(weekNumber) {
-            return "Week \(weekNumber) — Muscle retention during a fat-loss goal. The locked menu uses baseline role-set allowances, not calendar-only additions. Keep useful resistance training and exercise-appropriate reps, tempo, rest and effort. Use actual performance for progression; an unchanged load can be appropriate. Do not claim volume increased, prescribe circuits, or cut loads simply because the goal is fat loss."
+            return "Week \(weekNumber) — Muscle retention during a fat-loss goal. The locked menu uses baseline role-set allowances, not calendar-only additions. Keep useful resistance training, the printed rep ranges, and exercise-appropriate tempo, rest and effort. Use actual performance for progression; an unchanged load can be appropriate. Do not claim volume increased, prescribe circuits, or cut loads simply because the goal is fat loss."
         }
         switch weekNumber {
         // The volume arc is NOT yours to write — the deterministic allocator has already
@@ -864,8 +864,8 @@ extension ClaudeService {
             return """
             Week 4 — Deload / realization. The menu has ALREADY cut the volume for you: two sets
             of each exercise. Do not cut anything further. Deload the INTENSITY
-            instead — raise targetRIR (roughly 3), keep rep targets comfortably inside the
-            range, and prescribe loads that stop well short of failure. Use the notes to cement
+            instead — raise targetRIR (roughly 3) and keep the printed rep ranges. The app
+            lightens the loads. Use the notes to cement
             the postural / mobility work from the analysis rather than pushing load.
             """
         default:
@@ -913,7 +913,7 @@ extension ClaudeService {
                 "maximum": 8,
                 "description": "Use the exact set count prescribed for this exercise in the Pre-Selected Exercise Menu."
             ],
-            "reps": stringProp("Rep prescription, e.g., '8-10' or 'AMRAP'."),
+            "reps": stringProp("Copy the rep range printed on this exercise's menu line. Only where the line says CHOOSE REPS, pick one, e.g., '8-12' or '30 sec'."),
             // EvidenceProfile.md TEMPO-001 [confidence: low]
             "tempo": stringProp("Optional. Use an explicit 4-part tempo for rep-based lifts when cadence matters, e.g., '3-1-1-0' or '2-0-X-1'. Omit or leave empty for carries, distance-based work, and similar drills where a 4-part tempo is not meaningful."),
             "restSeconds": integerProp(minimum: 30, maximum: 240),

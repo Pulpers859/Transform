@@ -156,7 +156,7 @@ final class SessionRatingHoldTests: XCTestCase {
         let text = WorkoutEffortGovernance.guidance(forWeek: [pain, hard])
         XCTAssertFalse(text.contains("without pain"), text)
         XCTAssertFalse(text.localizedCaseInsensitiveContains("hold load"), text)
-        XCTAssertTrue(text.contains("The app's load verdicts below stand"), text)
+        XCTAssertTrue(text.contains("The app still sets every weight"), text)
     }
 
     // MARK: - One severe session is enough (council review 2026-12-27)

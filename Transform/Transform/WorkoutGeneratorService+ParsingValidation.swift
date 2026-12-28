@@ -1080,22 +1080,23 @@ extension ClaudeService {
     func coachingCueConflict(notes: String, verdict: ProgressionVerdictKind) -> String? {
         guard !notes.isEmpty else { return nil }
 
-        // Every match can buy a second paid AI call, so ordinary form cues must not match: "keep the
-        // weight close to your shins", "stay at 90 degrees". Missing an odd phrasing is cheaper.
-        // Pinned by LoggedLiftTests.
+        // A guess from wording, which is why a match is only a free warning
+        // (`acceptableWarningIssuePatterns`). Ordinary form cues should not match: "keep the weight
+        // close to your shins", "stay at 90 degrees". Pinned by LoggedLiftTests.
+        let notBody = #"(?!\s+(in|on|for|with|through|between|across|into|distribution))"#
         let holdPatterns = [
             #"hold(ing)?\s+(at\s+)?\d+(\.\d+)?\s*(lb|lbs|pound)"#,
-            #"(hold|keep)(ing)?\s+(the|this|that|your)\s+(current|same)\s+(load|weight)"#,
-            #"(hold|keep)(ing)?\s+(the|this|that|your)\s+load\s*([.,;:!?]|$)"#,
-            #"(hold|keep)(ing)?\s+(the|this|that|your)\s+(load|weight)\s+(unchanged|the\s+same|this\s+week|at\s+\d)"#,
-            #"stay(ing)?\s+(at|with)\s+\d+(\.\d+)?\s*(lb|lbs|pound)"#,
-            #"stay(ing)?\s+(at|with)\s+(the|this)\s+(load|weight)"#,
-            #"same\s+(load|weight)(?!\s+(in|on|for|with)\s+(each|both|either))"#,
+            #"(hold|keep)(ing)?\s+(the|this|that|your)\s+(current|same)\s+(load|weight)"# + notBody,
+            #"(hold|keep)(ing)?\s+(the|this|that|your)\s+load(\s*([.;!?]|$)|\s+and\s+(keep|build|own))"#,
+            #"(hold|keep)(ing)?\s+(the|this|that|your)\s+(load|weight)\s+(unchanged|the\s+same|this\s+week|where\s+it\s+is|for\s+another|and\s+own|at\s+\d+(\.\d+)?(?![\d.])(?!\s*(degrees|°)))"#,
+            #"stay(ing)?\s+(at|with)\s+\d+(\.\d+)?\s*(lb|lbs|pound|[.;!?]|$)"#,
+            #"stay(ing)?\s+(at|with)\s+(the|this)\s+(load|weight)(\s*([.;!?]|$)|\s+(this|for))"#,
+            #"same\s+(load|weight)"# + notBody,
             #"(don't|do not)\s+add\s+(load|weight)"#
         ]
         let addLoadPatterns = [
-            #"add\s+(load|weight|a\s+plate)"#,
-            #"increase\s+(the\s+)?(load|weight)"#,
+            #"add\s+(load|weight|a\s+plate)"# + notBody,
+            #"increase\s+(the\s+)?(load|weight)"# + notBody,
             #"go\s+up\s+(in|to)\s+(load|weight)"#,
             #"move\s+up\s+to\s+\d+(\.\d+)?\s*(lb|lbs)"#,
             #"heavier\s+(load|weight|dumbbell|pair)"#,
@@ -1561,8 +1562,8 @@ extension ClaudeService {
     /// Acceptable warnings the MODEL can still act on while the exercise menu is locked.
     ///
     /// Under lock the model owns reps, tempo, rest, targetRIR and note text, and nothing else.
-    /// A rep-band leap is therefore its to fix and the correction call is already paid for, so
-    /// asking is free. Every OTHER acceptable warning is a verdict on which exercises the menu
+    /// A rep-band leap and a cue that contradicts the log are therefore its to fix, and the
+    /// correction call is already paid for, so asking is free. Every OTHER acceptable warning is a verdict on which exercises the menu
     /// holds or how many sets the deterministic allocator gave them — see the reasoning beside
     /// each entry in `acceptableWarningIssuePatterns`, which says outright that neither the
     /// model nor the procedural planner can act on them.
@@ -1575,7 +1576,8 @@ extension ClaudeService {
     /// Covered by `CorrectionPromptScopeTests`.
     var modelOwnedAcceptableWarningPatterns: [String] {
         [
-            "rep bands in one week"
+            "rep bands in one week",
+            "contradicts the app's logged progression verdict"
         ]
     }
 
@@ -1592,6 +1594,10 @@ extension ClaudeService {
             // menu-lock and a HARD FAILURE unlocked, and a guardrail that discards a paid
             // week to enforce a preference is worse than one that reports.
             "rep bands in one week",
+            // Free since 2026-12-28. It used to buy a second AI call, and discard the paid week if
+            // it survived, on a guess from wording that three rewrites could not make reliable. The
+            // card's own progression line is right either way, and the lifter's notice says so.
+            "contradicts the app's logged progression verdict",
             "undershot its targeted exercise-slot goal",
             "undershot its weighted stimulus target",
             "Too few anchor lifts carried over",
@@ -1634,7 +1640,6 @@ extension ClaudeService {
             "carries too much total fatigue load",
             "overshot its direct-set target enough to create avoidable fatigue",
             "exceeds the maintenance weekly volume ceiling",
-            "contradicts the app's logged progression verdict",
             "was supposed to emphasize",
             "was planned for",
             "missed its direct-set target",

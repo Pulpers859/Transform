@@ -60,11 +60,11 @@ enum WorkoutEffortGovernance {
                 $0.performanceRawValue.caseInsensitiveCompare("Worse") == .orderedSame
             }
             return anyFlag
-                ? "Governance signal: hard sessions, but too few pain or performance-drop reports to pause load progression. The app's load verdicts below stand; keep every set at its prescribed reps in reserve and do not push sets closer to failure."
-                : "Governance signal: hard sessions without pain or a performance drop. The app's load verdicts below stand; keep every set at its prescribed reps in reserve and do not push sets closer to failure."
+                ? "Governance signal: hard sessions, but too few pain or performance-drop reports to pause load progression. The app still sets every weight; keep every set at its prescribed reps in reserve and do not push sets closer to failure."
+                : "Governance signal: hard sessions without pain or a performance drop. The app still sets every weight; keep every set at its prescribed reps in reserve and do not push sets closer to failure."
         }
         if hasNotablePain(feedback) {
-            return "Governance signal: neutral, with joint pain reported in at least one session. The app's load verdicts below stand; do not describe the week as pain-free or push sets closer to failure."
+            return "Governance signal: neutral, with joint pain reported in at least one session. The app still sets every weight; do not describe the week as pain-free or push sets closer to failure."
         }
         return guidance(for: signal(from: feedback))
     }

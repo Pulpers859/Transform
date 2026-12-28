@@ -125,7 +125,8 @@ final class LoggedLiftTests: XCTestCase {
         XCTAssertEqual(kept("15-20", week: 1), "6-10", "two bands from the usual range")
         XCTAssertEqual(kept("15-20", week: 2), "15-20", "never inside a block")
         XCTAssertEqual(kept("10-14", week: 1), "10-14", "one band is a normal choice")
-        XCTAssertEqual(kept("10", week: 1), "10")
+        XCTAssertEqual(kept("10", week: 1), "6-10", "a single number makes one missed rep a miss")
+        XCTAssertEqual(kept("10", week: 2), "10")
         XCTAssertNil(kept("AMRAP", week: 1))
     }
 
@@ -151,6 +152,22 @@ final class LoggedLiftTests: XCTestCase {
 
         let old = ExerciseWeightEntry(loggedAt: daysAgo(4), exerciseName: "Cable Curl", weightLbs: 30, repsCompleted: 12)
         XCTAssertEqual(service.loggedLifts(from: [old], lookup: lookup([]), now: now).first?.facts, "4 days ago, 30 lb x 12")
+    }
+
+    /// An all-assisted session writes no summary entry, so it used to look like a new lift.
+    func testAssistedLiftsAreSeen() {
+        let name = "Pull-Up (Weighted or Assisted)"
+        let assisted = log(name, [(0, 10, nil)], reps: "6-10")
+        assisted.setLogsJSON = ExercisePerformanceLog.encodeSetLogs(
+            [SetLogEntry(setNumber: 1, weightLbs: 0, repsCompleted: 10, assistLbs: 40)])
+        let only = service.loggedLifts(from: [], lookup: lookup([assisted]), now: now)
+        XCTAssertEqual(only.first?.lastRange, RepRange(low: 6, high: 10))
+        XCTAssertEqual(only.first?.facts, "3 days ago, assisted (40 lb of help) x 10")
+        // An old weighted best must not date the assisted work or grade it.
+        let old = ExerciseWeightEntry(loggedAt: daysAgo(63), exerciseName: name, weightLbs: 25, repsCompleted: 8)
+        let both = service.loggedLifts(from: [old], lookup: lookup([assisted]), now: now)
+        XCTAssertEqual(both.map(\.facts), ["3 days ago, assisted (40 lb of help) x 10"])
+        XCTAssertNil(both.first?.verdict)
     }
 
     /// The sets shown come from the last full week, so the date must too, not the deload's.
@@ -185,29 +202,54 @@ final class LoggedLiftTests: XCTestCase {
         let menu = service.exerciseMenuContext(from: blueprint.menus, blueprint: blueprint.blueprint)
         XCTAssertTrue(menu.contains("range exactly into `reps`"))
         for prompt in [service.weekOneSystemPrompt(), service.nextWeekSystemPrompt(weekNumber: 2, splitType: "", programName: ""),
-                       service.phaseGuidance(for: 2), menu] {
-            for old in ["free to program the range", "Your job is to program reps", "judgment on reps", "app verdict"] {
+                       service.phaseGuidance(for: 2), service.phaseGuidance(for: 4), menu] {
+            for old in ["free to program the range", "rep range you prescribed", "keep rep targets", "Your job is to program reps", "judgment on reps", "app verdict"] {
                 XCTAssertFalse(prompt.contains(old), old)
             }
         }
     }
 
-    // MARK: - The note check that can buy a second AI call
+    // MARK: - The note check, a free warning
+
+    func testANoteThatDisagreesNeverBuysACallOrDiscardsAWeek() {
+        let menu = [slot("Cable Curl", "Biceps")]
+        let verdicts = lifts([log("Cable Curl", [(100, 12, 1), (100, 12, 1)])]).compactMap(\.verdict)
+        let exercise = WorkoutExerciseResponse(exerciseName: menu[0].exerciseName, sets: 3, reps: "8-12", tempo: "2-0-1-0", restSeconds: 90,
+                                               notes: "Hold 100 lb this week.", muscleTarget: "Biceps")
+        let day = WorkoutDayResponse(dayNumber: 8, dayName: "Day", muscleGroups: "", isRestDay: false, notes: "", exercises: [exercise])
+        let issues = service.validateCoachingCueConsistency(days: [day], verdicts: verdicts)
+        XCTAssertEqual(issues.count, 1)
+        for locked in [true, false] {
+            XCTAssertEqual(issues.map { service.validationDisposition(for: $0, menuLocked: locked) }, [.acceptableWarning])
+        }
+    }
 
     func testFormCuesAreNotLoadAdvice() {
         for cue in ["Keep the weight close to your shins as you hinge.", "Keep your weight over midfoot as you sit down.",
                     "Hold the weight tight to your chest.", "Hold your weight through your heels.",
                     "Hold the weight at the bottom for a second.", "Stay at 90 degrees of elbow bend.",
-                    "Keep the load light and stop well short of failure.", "Use the same weight in each hand."] {
+                    "Keep the load light and stop well short of failure.", "Use the same weight in each hand.",
+                    "Keep the same weight distribution across both feet.", "Press with the same load through both heels.",
+                    "Stay with the weight on the way down.", "Keep the weight at 45 degrees to your torso.",
+                    "Hold the load, breathe, and brace."] {
             XCTAssertNil(service.coachingCueConflict(notes: cue, verdict: .addLoad), cue)
         }
         for advice in ["Hold 70 lb this week.", "Hold the current load.", "Keep the same weight.", "Hold the load.",
-                       "Keep the weight the same.", "Stay at 45 lbs.", "Stay with this weight."] {
+                       "Keep the weight the same.", "Stay at 45 lbs.", "Stay with this weight.", "Stay at 70.",
+                       "Hold this load and keep the reps controlled.", "Hold the weight and own every rep.",
+                       "Keep the weight where it is.", "Hold the weight for another week."] {
             XCTAssertNotNil(service.coachingCueConflict(notes: advice, verdict: .addLoad), advice)
         }
     }
 
-    /// Widening the AI's view must not widen the check that costs money.
+    func testFormCuesUnderAHoldAreNotAddLoadAdvice() {
+        for cue in ["Increase load on the lats by driving elbows down.", "Add weight through the front foot."] {
+            XCTAssertNil(service.coachingCueConflict(notes: cue, verdict: .holdBelowRange), cue)
+        }
+        XCTAssertNotNil(service.coachingCueConflict(notes: "Add weight this week.", verdict: .holdBelowRange))
+    }
+
+    /// Widening the AI's view must not widen a check that guesses from wording.
     func testTheNoteCheckStaysAtTenLiftsAndOnlyThisWeeks() {
         let names = Array(service.exerciseMetadataEntries.map(\.canonicalName).prefix(20))
         let logged = lifts(names.enumerated().map { index, name in
