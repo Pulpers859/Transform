@@ -1336,7 +1336,7 @@ extension ClaudeService {
         injuryRiskFocus: String = ""
     ) -> [WorkoutExerciseResponse] {
         let mapped = menu.enumerated().map { index, item in
-            let reps = proceduralRepRange(
+            let reps = item.repRange ?? proceduralRepRange(
                 for: weekNumber,
                 exerciseName: item.exerciseName,
                 muscleTarget: item.muscleTarget

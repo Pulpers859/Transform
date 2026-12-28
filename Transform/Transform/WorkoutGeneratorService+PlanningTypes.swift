@@ -272,11 +272,15 @@ extension ClaudeService {
         let movementPattern: String
         let role: ProceduralExerciseRole
         var prescribedSets: Int
+        /// The rep range the app keeps for this lift; nil when the AI picks it
+        /// (`lockingRepRanges`).
+        var repRange: String? = nil
+        /// What the lifter last did on this lift; nil for a new one.
+        var lastResult: String? = nil
     }
 
     /// Deterministic double-progression verdict for one logged exercise, mirroring the
-    /// ProgressionSuggestion banner. Built in WorkoutView from the same entries that feed
-    /// the prompt's "app verdict" lines (98349db), and passed into validation so the
+    /// ProgressionSuggestion banner. Built by `loggedLifts` and passed into validation so the
     /// validator can reject AI coaching cues that contradict the logged history.
     enum ProgressionVerdictKind: String, Equatable {
         case addLoad

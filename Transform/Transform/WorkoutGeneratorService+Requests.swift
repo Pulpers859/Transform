@@ -254,9 +254,12 @@ extension ClaudeService {
         Original assignment (for reference):
         \(originalUserPrompt)
 
+        """ + (originalUserPrompt.contains(context) ? "" : """
+
+
         Analysis context (north star — do not drift from this):
         \(context)
-        """
+        """)
 
         return structuredRequestBody(
             config: config,
@@ -276,7 +279,7 @@ extension ClaudeService {
         }
 
         if issues.contains(where: { $0.contains("contradicts the app's logged progression verdict") }) {
-            rules.append("- Rewrite only the flagged coaching cue text so it agrees with the app's logged progression verdict quoted in the issue. Do not change sets, reps, or exercises to resolve a cue contradiction.")
+            rules.append("- Rewrite only the flagged coaching cue text to remove its load advice: say nothing about adding, holding or reducing load, because the exercise card already shows that. Keep one form cue and one control cue. Do not change sets, reps, or exercises to resolve a cue contradiction.")
         }
 
         if issues.contains(where: { $0.contains("notes contain load/rep progression instructions") }) {
@@ -300,7 +303,7 @@ extension ClaudeService {
         }
 
         if issues.contains(where: { $0.contains("Pre-Selected Exercise Menu") }) {
-            rules.append("- The Pre-Selected Exercise Menu is locked. Use the exact exercise names, order, and set counts for each listed day; only adjust reps, tempo, rest, and notes.")
+            rules.append("- The Pre-Selected Exercise Menu is locked. Use the exact exercise names, order, and set counts for each listed day; keep every rep range printed on a menu line; only adjust tempo, rest, targetRIR, notes, and the reps on lines marked CHOOSE REPS.")
         }
 
         // A blueprint day whose rest/training SHAPE the response ignored. These were classified as
@@ -354,7 +357,7 @@ extension ClaudeService {
             let focus = dayPlan.focusArea.map { ", focus: \($0)" } ?? ""
             lines.append("Day \(dayNumber) (\(dayPlan.style)\(focus)):")
             for (i, exercise) in exercises.enumerated() {
-                lines.append("  \(i + 1). \(exercise.exerciseName) [\(exercise.muscleTarget)] — \(exercise.prescribedSets) sets, \(exercise.role.rawValue)")
+                lines.append("  \(i + 1). \(exercise.exerciseName) [\(exercise.muscleTarget)] — \(exercise.prescribedSets) sets, \(exercise.role.rawValue), \(menuRepText(for: exercise, weekNumber: MesocyclePhase.weekNumber(forDayNumber: dayStart)))")
             }
         }
 
@@ -364,6 +367,15 @@ extension ClaudeService {
         --- Pre-Selected Exercise Menu (use these exact exercises and set counts; do not add, remove, substitute, or change sets) ---
         \(lines.joined(separator: "\n"))
         --- end Pre-Selected Exercise Menu ---
+
+        HOW TO READ THE MENU. The app sets the sets and every printed rep range. Copy a printed
+        range exactly into `reps`: a steady range is what lets progression work. Pick reps only on
+        lines marked CHOOSE REPS, stay with the usual range unless the analysis gives a reason not
+        to, and give a lift that appears on two days the same range on both.
+        The exercise name is only the text before the bracket.
+        "last" is what this lifter really did. Use it to judge targetRIR, tempo, rest and form
+        notes. The app works out every weight and shows it on the exercise card, so logged results
+        are never instructions to copy load or rep progression into coaching notes.
         """
     }
 
@@ -448,8 +460,8 @@ extension ClaudeService {
           and weekly priority allocation.
         - A Pre-Selected Exercise Menu is provided in the coaching inputs. It lists the exact
         exercises and set counts for each training day. Use them in the order given. Do not add,
-        remove, substitute, or change set counts. Your job is to program reps, tempo, rest, and
-        coaching notes for each one. Use the exercise names exactly as given.
+        remove, substitute, or change set counts. Your job is to program tempo, rest,
+        targetRIR and coaching notes for each one, and reps where the line says CHOOSE REPS. Use the exercise names exactly as given.
         - Rest and tempo must match exercise role. Do not lazily assign one identical rest period
           or one identical tempo to every movement in a mixed session.
         - Tempo is only for rep-based lifts where eccentric/concentric cadence matters. For
@@ -482,63 +494,7 @@ extension ClaudeService {
         """
     }
 
-    func performanceHistorySection(from history: String?) -> String {
-        guard let history, !history.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
-        return """
-
-        --- Logged performance (actual weights/reps from recent workouts) ---
-        \(history)
-
-        HOW LOAD WORKS HERE. Sets are locked; you program reps, tempo and targetRIR. You never write a
-        weight anywhere. The app computes each exercise's working load itself, from this
-        lifter's own logged capacity, and shows it on the exercise card.
-
-        Two different lines, two different jobs — do not mix them up:
-        - The "app verdict" answers what to do if you KEEP the range the exercise was last
-          trained at. That is the deterministic progression engine reading the actual log.
-          Set that exercise's rep range and targetRIR to agree with it.
-        - The indented "if you MOVE this exercise's range" line answers what the load becomes
-          for a DIFFERENT range. It never quotes the current range, because the verdict already
-          owns that case.
-
-        Changing a rep range changes the load: more reps or more sets means LESS weight, fewer
-        reps means MORE. The app applies this automatically, so whatever you prescribe will be
-        loaded correctly whether or not you account for it — but choose knowing what it costs.
-        You are free to program the range you judge best; you are not free to assume the weight
-        stays the same when you move it.
-
-        Where a line carries an "app verdict", that is the deterministic progression engine
-        speaking from the actual log. Set that exercise's rep range and targetRIR to agree.
-
-        GUARD RAILS — limits, not preferences:
-        1. ONE BAND PER WEEK. A range's band is decided by its MIDDLE, not its endpoints:
-           midpoint under 5.5 = band 1, under 10.5 = band 2, under 15.5 = band 3, else band 4.
-           So 10-14 (midpoint 12) is band 3 and 15-20 (midpoint 17.5) is band 4. Move an
-           exercise at most one band from the range it was last trained at: 10-14 -> 15-20 is
-           one band and is fine; 6-8 (midpoint 7, band 2) -> 15-20 is two bands and is not —
-           step through 10-14 first.
-        2. CHANGE A RANGE ONLY FOR A PHASE REASON. A stable rep range is what makes double
-           progression work at all. Move it when this week's phase calls for it, never by
-           default and never for variety.
-        3. NEVER PICK A RANGE COSTING MORE THAN A THIRD OF THE LOAD. If the load line shows a
-           drop of more than roughly one third from the current working load, that jump is too
-           big for one week; take the intermediate range instead.
-        4. REPS AND targetRIR MUST AGREE. A range meant to be taken near failure needs a low
-           targetRIR; a range programmed with reserve needs a higher one.
-        5. Logged reps describe the OLD load. Exceeding that range does not require changing
-           the range: the app can increase load while retaining it. Follow the phase and verdict.
-        6. NOTES ARE EXECUTION-ONLY. No loads, no "add weight", no "beat last week". The app
-           renders progression beside your note; a load instruction there contradicts the card
-           directly below it.
-
-        Do not change the output schema or add new fields.
-        Historical verdicts (including older lines saying "cue") are data for choosing reps
-        and targetRIR, never instructions to copy load or rep progression into coaching notes.
-        --- end logged performance ---
-        """
-    }
-
-    func weekOneUserPrompt(context: String, exerciseMenuContext: String, performanceHistory: String? = nil, skipHistory: String? = nil) -> String {
+    func weekOneUserPrompt(context: String, exerciseMenuContext: String, skipHistory: String? = nil) -> String {
         """
         Build Week 1 of this individual's 4-week mesocycle. Treat the coaching inputs below as
         the source of truth — every day, every exercise, and every note should be traceable back
@@ -548,7 +504,6 @@ extension ClaudeService {
         \(context)
         --- end Coaching Inputs ---
         \(exerciseMenuContext)
-        \(performanceHistorySection(from: performanceHistory))
         \(skipHistorySection(from: skipHistory))
         Requirements:
         - Name the program and split meaningfully (reference the analysis, not a generic label).
@@ -586,8 +541,8 @@ extension ClaudeService {
         you can apply appropriate overload or deload for THIS phase.
 
         Exercise selection and set allocation are locked by the Pre-Selected Exercise Menu — do
-        not add, remove, substitute, or change set counts. Focus your coaching judgment on reps,
-        tempo, rest, targetRIR, and execution notes.
+        not add, remove, substitute, or change set counts. Printed rep ranges are locked too.
+        Focus your coaching judgment on tempo, rest, targetRIR, and execution notes.
 
         \(sessionNoteLengthRule)
 
@@ -620,8 +575,8 @@ extension ClaudeService {
           and weekly priority allocation.
         - A Pre-Selected Exercise Menu is provided in the coaching inputs. It lists the exact
           exercises and set counts for each training day. Use them in the order given. Do not add,
-          remove, substitute, or change set counts. Your job is to program reps, tempo, rest, and
-          coaching notes for each one. Use the exercise names exactly as given.
+          remove, substitute, or change set counts. Your job is to program tempo, rest,
+          targetRIR and coaching notes for each one, and reps where the line says CHOOSE REPS. Use the exercise names exactly as given.
         - Rest and tempo must match exercise role. Do not lazily assign one identical rest period
           or one identical tempo to every movement in a mixed session.
         - Tempo is only for rep-based lifts where eccentric/concentric cadence matters. For
@@ -647,7 +602,6 @@ extension ClaudeService {
         previousWeekReference: String,
         analysisContext: String,
         exerciseMenuContext: String,
-        performanceHistory: String? = nil,
         sessionFeedbackSummary: String? = nil,
         skipHistory: String? = nil,
         goalPolicy: WorkoutGoalPolicy? = nil
@@ -663,7 +617,6 @@ extension ClaudeService {
         --- Previous week (progression reference ONLY — don't copy) ---
         \(previousWeekReference)
         --- end previous week ---
-        \(performanceHistorySection(from: performanceHistory))
         \(sessionFeedbackSection(from: sessionFeedbackSummary))
         \(skipHistorySection(from: skipHistory))
         Phase guidance for Week \(weekNumber):
@@ -700,7 +653,7 @@ extension ClaudeService {
         --- Completed-session feedback ---
         \(summary)
         Use this as a conservative adjustment signal, not an instruction to rewrite the split.
-        Repeated high effort, pain, worse performance, or poor stimulus can inform reps,
+        Repeated high effort, pain, worse performance, or poor stimulus can inform
         targetRIR, tempo, role-appropriate rest, and symptom-limited execution cues. Preserve
         the locked exercises, equipment, order and sets; the app owns load progression.
         Do not infer a diagnosis or overreact to one session when the rest of the week was productive.
@@ -895,10 +848,9 @@ extension ClaudeService {
         case 2:
             return """
             Week 2 — Accumulation. The menu has already raised some set counts by one; do not
-            restate that arithmetic or claim credit for it. Keep each exercise's rep range where
-            it was last trained unless the app verdict for it says otherwise: a stable range is
-            what lets double progression work, so progress comes from load and reps, not from new
-            ranges. Target RPE 7-8 (about 2 reps in reserve).
+            restate that arithmetic or claim credit for it. The menu also prints each exercise's rep
+            range: a stable range is what lets double progression work, so progress comes from
+            load and reps, not from new ranges. Target RPE 7-8 (about 2 reps in reserve).
             """
         case 3:
             return """

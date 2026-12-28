@@ -52,7 +52,7 @@ extension ClaudeService {
     }
     var evidenceProfile: HypertrophyEvidenceProfile { Self.evidenceProfileCache }
     static let evidenceProfileCache = HypertrophyEvidenceProfile(
-        version: "hypertrophy_v1_13",
+        version: "hypertrophy_v1_14",
         defaultTrainingDays: 5,
         allowedStyles: ["Push", "Pull", "Legs", "Lower", "Upper", "Arms"],
         // EvidenceProfile.md FREQ-001 / SLOT-001 [confidence: moderate]
@@ -209,7 +209,7 @@ extension ClaudeService {
 
     // MARK: - Generate Week 1 (Initial)
 
-    func generateWeekOne(from savedAnalysis: BodyAnalysisResult, performanceHistory: String? = nil, skipHistory: String? = nil, exerciseHistory: ExerciseHistoryContext? = nil, progressionVerdicts: [ExerciseProgressionVerdict] = [], currentPainHistory: String? = nil, leftOutLifts: [String] = []) async throws -> WorkoutProgramGenerationResult {
+    func generateWeekOne(from savedAnalysis: BodyAnalysisResult, loggedLifts: [LoggedLift] = [], skipHistory: String? = nil, exerciseHistory: ExerciseHistoryContext? = nil, currentPainHistory: String? = nil, leftOutLifts: [String] = []) async throws -> WorkoutProgramGenerationResult {
         let analysisResult = currentPainHistory.map { savedAnalysis.withPainHistory($0) } ?? savedAnalysis
         WorkoutGenerationDiagnostics.markStage("building week 1 analysis context")
         let analysisSummary = analysisContext(from: analysisResult)
@@ -223,7 +223,8 @@ extension ClaudeService {
             exerciseHistory: self.exerciseHistory(exerciseHistory, leavingOut: leftOutLifts)
         )
         let blueprint = exercisePlan.blueprint
-        let exerciseMenus = exercisePlan.menus
+        let exerciseMenus = lockingRepRanges(in: exercisePlan.menus, lifts: loggedLifts, weekNumber: 1)
+        let progressionVerdicts = self.progressionVerdicts(for: exerciseMenus, lifts: loggedLifts)
         try requireSixExerciseMenu(exerciseMenus, blueprint: blueprint)
         let intentSummary = trainingIntentContext(from: trainingIntent, blueprint: blueprint)
         let blueprintSummary = blueprintContext(from: blueprint)
@@ -237,7 +238,7 @@ extension ClaudeService {
         let config = weekOneConfig
         let toolSchema = programToolSchema()
         let systemPrompt = weekOneSystemPrompt()
-        let userPrompt = weekOneUserPrompt(context: context, exerciseMenuContext: menuContext, performanceHistory: performanceHistory, skipHistory: skipHistory)
+        let userPrompt = weekOneUserPrompt(context: context, exerciseMenuContext: menuContext, skipHistory: skipHistory)
         let requestContext = workoutRequestContext(
             phase: "week_one",
             weekNumber: 1,
@@ -503,11 +504,10 @@ extension ClaudeService {
         analysisJSON: String,
         splitType: String,
         programName: String,
-        performanceHistory: String? = nil,
+        loggedLifts: [LoggedLift] = [],
         sessionFeedbackSummary: String? = nil,
         skipHistory: String? = nil,
         exerciseHistory: ExerciseHistoryContext? = nil,
-        progressionVerdicts: [ExerciseProgressionVerdict] = [],
         currentPainHistory: String? = nil, leftOutLifts: [String] = []
     ) async throws -> WorkoutWeekGenerationResult {
         let dayStart = ((weekNumber - 1) * 7) + 1
@@ -545,7 +545,8 @@ extension ClaudeService {
             exerciseHistory: self.exerciseHistory(exerciseHistory, leavingOut: leftOutLifts)
         )
         let blueprint = exercisePlan.blueprint
-        let exerciseMenus = exercisePlan.menus
+        let exerciseMenus = lockingRepRanges(in: exercisePlan.menus, lifts: loggedLifts, weekNumber: weekNumber)
+        let progressionVerdicts = self.progressionVerdicts(for: exerciseMenus, lifts: loggedLifts)
         try requireSixExerciseMenu(exerciseMenus, blueprint: blueprint)
         let intentSummary = trainingIntentContext(from: trainingIntent, blueprint: blueprint)
         let blueprintSummary = blueprintContext(from: blueprint)
@@ -566,7 +567,6 @@ extension ClaudeService {
             previousWeekReference: previousWeekReference,
             analysisContext: context,
             exerciseMenuContext: menuContext,
-            performanceHistory: performanceHistory,
             sessionFeedbackSummary: sessionFeedbackSummary,
             skipHistory: skipHistory,
             goalPolicy: blueprint.calibration.goalPolicy

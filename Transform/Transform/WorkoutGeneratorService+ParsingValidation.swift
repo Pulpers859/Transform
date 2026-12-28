@@ -521,8 +521,8 @@ extension ClaudeService {
         return issues.filter { seen.insert($0).inserted }
     }
 
-    /// The deterministic menu owns weekly dosage. Claude supplies reps, tempo, rest, and
-    /// coaching prose; this projection keeps its structured payload on the planned set budget
+    /// The deterministic menu owns weekly dosage, and the rep range of every lift with a logged
+    /// one (`lockingRepRanges`). Claude supplies other reps, tempo, rest, and coaching prose; this projection keeps its structured payload on the planned set budget
     /// before scoring, so a model formatting deviation cannot trigger a paid correction pass.
     func applyingPreselectedSetPrescription(
         to days: [WorkoutDayResponse],
@@ -552,7 +552,7 @@ extension ClaudeService {
                 exercises[index] = WorkoutExerciseResponse(
                     exerciseName: exercise.exerciseName,
                     sets: expected.prescribedSets,
-                    reps: exercise.reps,
+                    reps: expected.repRange ?? exercise.reps,
                     tempo: exercise.tempo,
                     restSeconds: exercise.restSeconds,
                     notes: reconciledSetCountNotes(
@@ -1066,7 +1066,7 @@ extension ClaudeService {
                     expected = "HOLD \(weight) lb (repeated low RIR indicates recovery protection)"
                 }
                 issues.append(
-                    "Day \(day.dayNumber) exercise \(exercise.exerciseName): the coaching cue '\(conflictSentence)' contradicts the app's logged progression verdict — \(expected). Rewrite the cue to agree with the logged history; if the program is deliberately overriding the progression ladder, the cue must say so explicitly."
+                    "Day \(day.dayNumber) exercise \(exercise.exerciseName): the coaching cue '\(conflictSentence)' contradicts the app's logged progression verdict — \(expected). Remove the load advice from this note; the exercise card already shows it."
                 )
             }
         }
@@ -1080,13 +1080,17 @@ extension ClaudeService {
     func coachingCueConflict(notes: String, verdict: ProgressionVerdictKind) -> String? {
         guard !notes.isEmpty else { return nil }
 
+        // Every match can buy a second paid AI call, so ordinary form cues must not match: "keep the
+        // weight close to your shins", "stay at 90 degrees". Missing an odd phrasing is cheaper.
+        // Pinned by LoggedLiftTests.
         let holdPatterns = [
             #"hold(ing)?\s+(at\s+)?\d+(\.\d+)?\s*(lb|lbs|pound)"#,
-            #"hold\s+(the|this|that|your)\s+(current\s+)?(load|weight)"#,
-            #"stay(ing)?\s+(at|with)\s+\d+"#,
+            #"(hold|keep)(ing)?\s+(the|this|that|your)\s+(current|same)\s+(load|weight)"#,
+            #"(hold|keep)(ing)?\s+(the|this|that|your)\s+load\s*([.,;:!?]|$)"#,
+            #"(hold|keep)(ing)?\s+(the|this|that|your)\s+(load|weight)\s+(unchanged|the\s+same|this\s+week|at\s+\d)"#,
+            #"stay(ing)?\s+(at|with)\s+\d+(\.\d+)?\s*(lb|lbs|pound)"#,
             #"stay(ing)?\s+(at|with)\s+(the|this)\s+(load|weight)"#,
-            #"keep\s+(the|this|your)\s+(same\s+)?(load|weight)"#,
-            #"same\s+(load|weight)"#,
+            #"same\s+(load|weight)(?!\s+(in|on|for|with)\s+(each|both|either))"#,
             #"(don't|do not)\s+add\s+(load|weight)"#
         ]
         let addLoadPatterns = [

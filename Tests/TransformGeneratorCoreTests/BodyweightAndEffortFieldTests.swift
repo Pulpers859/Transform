@@ -148,22 +148,26 @@ final class BodyweightAndEffortFieldTests: XCTestCase {
     }
 
     func testHistoryDoesNotAuthorizeUnlockedCoachingInEitherGenerationStage() {
-        let history = "Seated Leg Curl: 115 lb x 10 — app verdict: cue HOLDING 115 lb and building reps"
+        let analysis = PlanningPersonaFixtures.block(PlanningPersonaFixtures.lifters[1], service: service, weeks: 1)[0]
+        var menus = analysis.menus
+        let day = menus.firstIndex { !$0.isEmpty } ?? 0
+        let history = "3 days ago, 115 lb x 10"
+        menus[day][0].lastResult = history
+        let menu = service.exerciseMenuContext(from: menus, blueprint: analysis.blueprint)
         let skips = "Incline Barbell Press: equipment unavailable 1x, modified 3x"
         let prompts = [
-            service.weekOneUserPrompt(context: "analysis", exerciseMenuContext: "locked menu",
-                performanceHistory: history, skipHistory: skips),
+            service.weekOneUserPrompt(context: "analysis", exerciseMenuContext: menu, skipHistory: skips),
             service.nextWeekUserPrompt(weekNumber: 2, dayStart: 8, dayEnd: 14,
                 previousWeekReference: "prior week", analysisContext: "analysis",
-                exerciseMenuContext: "locked menu", performanceHistory: history,
+                exerciseMenuContext: menu,
                 sessionFeedbackSummary: "Repeated high effort and pain", skipHistory: skips)
         ]
         for prompt in prompts {
             XCTAssertTrue(prompt.contains(history), "Keep logged evidence intact")
-            XCTAssertTrue(prompt.contains("never instructions to copy load or rep progression"))
+            XCTAssertTrue(prompt.contains("are never instructions to copy load or rep progression"))
             XCTAssertTrue(prompt.contains("Do not tell the user to move the exercise earlier"))
             XCTAssertTrue(prompt.contains("never overrides the locked exercise"))
-            XCTAssertTrue(prompt.contains("Sets are locked"))
+            XCTAssertTrue(prompt.contains("The app sets the sets and every printed rep range"))
             for conflict in ["closest available setup", "write the coaching cue for that variation",
                              "NEVER prescribe a rep range the logged reps already exceed",
                              "selection, progression, or the lowest-priority volume"] {

@@ -816,17 +816,15 @@ struct WorkoutView: View {
                 performanceLogs: exercisePerformanceLogs, targetWeek: 1,
                 // Not yet replaced, so this includes the block that just ended.
                 previousBlockDays: WorkoutProgram.lastTrained(in: programs)?.days ?? [])
-            let performanceHistory = compactPerformanceHistory(from: exerciseWeightEntries, lookup: progressionLookup)
             // A new block: the active program is archived only after this week is saved.
             let history = exerciseHistoryContext(from: programs, planningNewBlock: true)
             // `programs` includes archived mesocycles, so skip/pain patterns persist
             // across program boundaries.
             let generationResult = try await ClaudeService.shared.generateWeekOne(
                 from: result,
-                performanceHistory: performanceHistory,
+                loggedLifts: ClaudeService.shared.loggedLifts(from: exerciseWeightEntries, lookup: progressionLookup),
                 skipHistory: recurringSkipHistory(across: programs),
                 exerciseHistory: history,
-                progressionVerdicts: progressionVerdictContexts(from: exerciseWeightEntries, lookup: progressionLookup),
                 currentPainHistory: AppSettingsStore.currentPainHistory,
                 leftOutLifts: AppSettingsStore.leftOutLifts
             )
@@ -926,7 +924,6 @@ struct WorkoutView: View {
             WorkoutGenerationDiagnostics.markStage("requesting week \(nextWeek) program from AI")
             let progressionLookup = makeProgressionLookup(performanceLogs: exercisePerformanceLogs, targetWeek: nextWeek,
                                                           ratedDays: program.days)
-            let performanceHistory = compactPerformanceHistory(from: exerciseWeightEntries, lookup: progressionLookup)
             let history = exerciseHistoryContext(from: programs)
             let generationResult = try await ClaudeService.shared.generateNextWeek(
                 weekNumber: nextWeek,
@@ -934,14 +931,13 @@ struct WorkoutView: View {
                 analysisJSON: program.analysisJSON,
                 splitType: program.splitType,
                 programName: program.programName,
-                performanceHistory: performanceHistory,
+                loggedLifts: ClaudeService.shared.loggedLifts(from: exerciseWeightEntries, lookup: progressionLookup),
                 sessionFeedbackSummary: sessionFeedbackSummary(
                     for: program,
                     weekNumber: program.currentWeek
                 ),
                 skipHistory: recurringSkipHistory(across: programs),
                 exerciseHistory: history,
-                progressionVerdicts: progressionVerdictContexts(from: exerciseWeightEntries, lookup: progressionLookup),
                 currentPainHistory: AppSettingsStore.currentPainHistory,
                 leftOutLifts: AppSettingsStore.leftOutLifts
             )
@@ -1312,348 +1308,14 @@ struct WorkoutView: View {
         selectedWeek = min(max(1, selectedWeek), maxAvailableWeek)
     }
 
-    /// Most recent logged entry per canonical exercise key — the shared source for both
-    /// the prompt's history lines and the structured verdicts handed to the validator,
-    /// so the two can never disagree about which entry represents an exercise.
-    func recentPerformanceEntries(from entries: [ExerciseWeightEntry], limit: Int = 10) -> [ExerciseWeightEntry] {
-        var seen = Set<String>()
-        var recent: [ExerciseWeightEntry] = []
-        for entry in entries where entry.weightLbs > 0 {
-            if seen.insert(entry.canonicalExerciseKey).inserted {
-                recent.append(entry)
-                if recent.count >= limit { break }
-            }
-        }
-        return recent
-    }
-
-    /// Everything the deterministic verdict engine needs, derived ONCE per generation.
-    ///
-    /// Both inputs used to be rebuilt per logged exercise: `decodedSetLogs` runs a full
-    /// `JSONDecoder` pass on every access, and `prescribedRepRange` re-walked every program,
-    /// day and exercise (recomputing canonical keys) for every lookup. Because
-    /// `compactPerformanceHistory` also called `progressionVerdict`, which independently
-    /// recomputed the same decision, tapping Generate did on the order of thirty full passes
-    /// over the entire training history — synchronously, on the main actor, before the request
-    /// was even sent. The cost grew with every workout the owner logged, which is exactly the
-    /// kind of hitch that only shows up months in.
-    struct ProgressionLookup {
-        let snapshots: [WorkoutPerformanceLogSnapshot]
-        let repRangesByKey: [String: RepRange]
-        /// Set count the graded session actually ran, so a load consequence is quoted for the
-        /// right amount of work. Resolved from the same session the rep range came from.
-        let prescribedSetsByKey: [String: Int]
-        /// The program week being generated, so the effort check counts only this block's
-        /// sessions (`WorkoutProgressionEngine.currentBlockSessions`).
-        var targetWeek: Int? = nil
-        /// What the previous week's session ratings say (`WorkoutEffortGovernance`
-        /// `signal(governingWeek:)`); "protect recovery" holds every weight suggestion for this
-        /// one week, the same rule the day cards apply.
-        var sessionRatings: WorkoutEffortGovernance.Signal = .neutral
-    }
-
-    func makeProgressionLookup(performanceLogs: [ExercisePerformanceLog], targetWeek: Int? = nil,
+    func makeProgressionLookup(performanceLogs: [ExercisePerformanceLog], targetWeek: Int,
                                ratedDays: [WorkoutDay] = [],
-                               previousBlockDays: [WorkoutDay] = []) -> ProgressionLookup {
-        // Deload-week sessions are left out wherever a full-week session exists, so the week
-        // after a deload is programmed from the last real training week, not the deload
-        // (owner, 2026-11-20). See `WorkoutProgressionEngine.progressionHistory`.
-        let snapshots = WorkoutProgressionEngine.progressionHistory(performanceLogs.map {
-            WorkoutPerformanceLogSnapshot(
-                canonicalExerciseKey: $0.canonicalExerciseKey,
-                loggedAt: $0.loggedAt,
-                setLogs: $0.decodedSetLogs,
-                prescribedReps: $0.prescribedReps,
-                prescribedSets: $0.prescribedSets,
-                prescribedTargetRIR: $0.recordedTargetRIR,
-                workoutDayNumber: $0.workoutDayNumber
-            )
-        })
-
-        // Same traversal and same first-match-wins semantics the per-key scan had: `programs`
-        // is newest-first and includes archived mesocycles, so the winning range is the one the
-        // most recent program that ran the exercise prescribed. Unparseable reps are skipped
-        // rather than claimed, exactly as before.
-        var repRangesByKey: [String: RepRange] = [:]
-
-        // What each exercise was ACTUALLY prescribed on the session being graded wins over
-        // the program scan below. The scan answers "what does the newest program that ran
-        // this lift ask for today", which is the wrong question about work already done:
-        // moving a lift from 12-15 to 15-20 re-scored every past 14-rep set as a failure.
-        //
-        // Only the newest session with sets gets a vote, and it is decided either way. A
-        // session that recorded no prescription must fall through to the program scan
-        // rather than let an OLDER session's range stand in for it — borrowing a range from
-        // a session nobody is grading is the same error in a different direction.
-        var prescribedSetsByKey: [String: Int] = [:]
-        var decidedFromLogs: Set<String> = []
-        for snapshot in snapshots.sorted(by: { $0.loggedAt > $1.loggedAt }) {
-            let key = snapshot.canonicalExerciseKey
-            guard !decidedFromLogs.contains(key), !snapshot.setLogs.isEmpty else { continue }
-            decidedFromLogs.insert(key)
-            if let range = RepRange.parse(snapshot.prescribedReps) {
-                repRangesByKey[key] = range
-            }
-            if snapshot.prescribedSets > 0 {
-                prescribedSetsByKey[key] = snapshot.prescribedSets
-            }
-        }
-
-        for program in programs {
-            for day in program.sortedDays {
-                for exercise in day.sortedExercises {
-                    let key = ExerciseWeightEntry.canonicalLookupKey(exercise.exerciseName)
-                    guard repRangesByKey[key] == nil,
-                          let range = RepRange.parse(exercise.reps) else { continue }
-                    repRangesByKey[key] = range
-                }
-            }
-        }
-
-        return ProgressionLookup(
-            snapshots: snapshots,
-            repRangesByKey: repRangesByKey,
-            prescribedSetsByKey: prescribedSetsByKey,
-            targetWeek: targetWeek,
-            sessionRatings: targetWeek.map {
-                $0 == 1
-                    ? WorkoutEffortGovernance.signal(startingBlockAfter: previousBlockDays.compactMap(\.ratedSessionFeedback))
-                    : WorkoutEffortGovernance.signal(governingWeek: $0, rated: ratedDays.compactMap(\.ratedSessionFeedback))
-            } ?? .neutral
-        )
-    }
-
-    func compactPerformanceHistory(
-        from entries: [ExerciseWeightEntry],
-        lookup: ProgressionLookup,
-        limit: Int = 10
-    ) -> String? {
-        let recent = recentPerformanceEntries(from: entries, limit: limit)
-        guard !recent.isEmpty else { return nil }
-        let formatter = DateFormatter()
-        formatter.dateStyle = .short
-        formatter.timeStyle = .none
-        return recent.map { entry in
-            let decision = progressionDecision(for: entry, lookup: lookup)
-            let weight = decision?.workingWeight ?? entry.weightLbs
-            let reps = decision?.minimumWorkingReps ?? entry.repsCompleted
-            var line = "- \(entry.exerciseName): \(Int(weight)) lb"
-            if let reps { line += " x \(reps)" }
-            line += " (\(formatter.string(from: entry.loggedAt)))"
-            if let verdict = progressionVerdict(for: entry, decision: decision, lookup: lookup) {
-                line += " — app verdict: \(verdict)"
-            }
-            if let consequences = loadConsequenceLine(for: entry, lookup: lookup) {
-                line += "\n    \(consequences)"
-            }
-            return line
-        }.joined(separator: "\n")
-    }
-
-    /// What the working load BECOMES for each rep range the model might choose.
-    ///
-    /// This is the whole point of the load-translation work: the model programs reps and sets
-    /// but has never watched this lifter train, so it cannot know what a rep range costs in
-    /// weight. Left to guess it produced the failure this exists to stop — prescribing a jump
-    /// to 3x15-20 in the same week the engine said ADD LOAD, when the honest answer was less
-    /// weight, not more.
-    ///
-    /// Giving the model these numbers is not a restriction on its programming; it is the one
-    /// fact it structurally cannot derive. It chooses the prescription, then the app applies
-    /// the matching load automatically whether the model reads this line or not — so a model
-    /// that ignores it still cannot hurt the lifter. The line exists so the choice is INFORMED.
-    ///
-    /// Reserve uses the lifter's own logged RIR when it exists and falls back to 1 rep when it
-    /// does not, because the prescribed RIR of a past session is not yet recorded. The fallback
-    /// biases those estimates slightly light, which is the safe direction, and storing a
-    /// session's prescribed RIR is the next thing that would remove the assumption.
-    func loadConsequenceLine(for entry: ExerciseWeightEntry, lookup: ProgressionLookup) -> String? {
-        let key = entry.canonicalExerciseKey
-        let logs = WorkoutProgressionEngine.latestUsableSetLogs(for: key, from: lookup.snapshots)
-        let analysis = WorkingSetAnalysis.analyze(logs)
-        // Freshest capacity, not the lowest set: the model needs what this lifter can do on set
-        // one, because that is what the translation converts. Feeding it a fatigued last set
-        // would understate the yardstick on every exercise.
-        guard let working = analysis.workingSets.max(by: { $0.reps < $1.reps }),
-              let referenceLoad = analysis.workingWeight,
-              // Not `> 0`: the repo's bodyweight sentinel includes the legacy "1 lb" stand-in,
-              // and a bodyweight movement has no load to translate. Without this the line reads
-              // "6-10 reps -> 2.5 lb | 10-14 reps -> 2.5 lb | 15-20 reps -> 2.5 lb".
-              !WorkoutProgressionEngine.isBodyweightEquivalent(referenceLoad),
-              // A logged number on a bodyweight movement is ADDED load, not the resistance
-              // being lifted, so converting it across rep ranges is meaningless arithmetic.
-              !WorkoutProgressionEngine.isBodyweightBasedMovement(entry.exerciseName)
-        else { return nil }
-
-        let sets = max(1, lookup.prescribedSetsByKey[key] ?? analysis.workingSets.count)
-        let decay = WorkoutLoadTranslation.estimatedFatigueDecayPerSet(for: key, from: lookup.snapshots)
-        let increment = WorkoutProgressionEngine.incrementLbs(forExerciseName: entry.exerciseName)
-        let reference = WorkoutLoadTranslation.Reference(
-            loadLbs: referenceLoad,
-            repsAchieved: working.reps,
-            reserveReps: working.rir ?? 1,
-            hitPrescribedCeiling: lookup.repRangesByKey[key].map { working.reps >= $0.high } ?? false
-        )
-
-        // ONE authority per case, which is the whole point of this rewrite.
-        //
-        // The "app verdict" on the line above owns the UNCHANGED prescription: it is double
-        // progression speaking, and it answers "same range — heavier, lighter, or hold?". This
-        // line owns only the prescriptions the model might move TO. Offering a number for the
-        // range the verdict already covers put two answers to one question in the same prompt,
-        // two lines apart, and a real generation shipped exactly that: "cue ADDING REPS before
-        // load" at 55 lb directly above "15-20 reps -> 52.5 lb". They disagreed on every
-        // exercise in that week, in both directions, and guard rail 3 asked the model to compute
-        // a ratio between them. Dropping the overlapping row removes the contradiction at the
-        // source rather than trying to reword around it.
-        let currentBand = lookup.repRangesByKey[key].map { WorkoutLoadTranslation.band(for: $0) }
-        let options = [RepRange(low: 6, high: 10), RepRange(low: 10, high: 14), RepRange(low: 15, high: 20)]
-        // Deliberately NOT seeded with the current load. Two RENDERED rows tying each other
-        // carry no discriminating information and are worth dropping; a row that merely happens
-        // to land on the weight already in use is different — "moving to 10-14 keeps you at the
-        // same weight" is a real answer, and suppressing it left light dumbbell lifts with no
-        // cross-range guidance at all once coarse rounding collapsed both surviving options.
-        var seenLoads: Set<Double> = []
-        var rendered: [String] = []
-
-        for option in options {
-            guard WorkoutLoadTranslation.band(for: option) != currentBand else { continue }
-            guard let outcome = WorkoutLoadTranslation.translate(
-                reference: reference,
-                target: .init(sets: sets, repFloor: option.low, targetRIR: 1),
-                fatigueDecayPerSet: decay,
-                incrementLbs: increment
-            ) else { continue }
-            // Two rep ranges that land on the same weight tell the model nothing and make the
-            // whole block look unreliable. A real generation printed "10-14 reps -> 20 lb |
-            // 15-20 reps -> 20 lb"; at small loads every range collapses onto one increment.
-            guard seenLoads.insert(outcome.recommendedLoadLbs).inserted else { continue }
-            // A swing this large is a red flag about the prescription, not a load to follow.
-            let flag = outcome.isImplausibleSwing ? " (BIG SWING - prefer an in-between range)" : ""
-            rendered.append("\(option.low)-\(option.high) reps -> \(formatWeight(outcome.recommendedLoadLbs)) lb\(flag)")
-        }
-        guard !rendered.isEmpty else { return nil }
-
-        // "last trained" is load-bearing honesty: this is the set count of the session being
-        // quoted, NOT the count the menu locks for the week being written. At a different set
-        // count the real load differs — more sets means less weight.
-        return "if you MOVE this exercise's range (at the \(sets) set\(sets == 1 ? "" : "s") last trained): "
-            + rendered.joined(separator: " | ")
-            + " — keeping the current range is the app verdict above, not these numbers"
-
-    }
-
-    /// Structured verdicts for the validator's cue-vs-history rule — the enforcement half
-    /// of the prompt-side verdict injection above (98349db). Built from the same entries
-    /// and the same verdict logic that feed the prompt.
-    func progressionVerdictContexts(
-        from entries: [ExerciseWeightEntry],
-        lookup: ProgressionLookup,
-        limit: Int = 10
-    ) -> [ClaudeService.ExerciseProgressionVerdict] {
-        recentPerformanceEntries(from: entries, limit: limit).compactMap { entry in
-            guard let decision = progressionDecision(for: entry, lookup: lookup) else { return nil }
-            return ClaudeService.ExerciseProgressionVerdict(
-                canonicalKey: entry.canonicalExerciseKey,
-                exerciseName: entry.exerciseName,
-                kind: decision.kind,
-                weightLbs: decision.workingWeight,
-                previousRepRange: lookup.repRangesByKey[entry.canonicalExerciseKey]
-            )
-        }
-    }
-
-    /// Deterministic next-step verdict for one logged exercise, mirroring the
-    /// `ProgressionSuggestion` engine the workout screen shows the user. Injected into
-    /// the generation prompt so the AI's written progression cue cannot contradict the
-    /// live banner rendered next to it (seen live: coaching said "hold 70 lb in the
-    /// 10-12 range" while the banner correctly said "add load" after 3x14). Uses the
-    /// the latest usable per-set log when one exists, falling back to the summary reps for
-    /// legacy records, and the rep range prescribed by the most recent program that ran
-    /// the exercise.
-    /// `decision` is passed in rather than recomputed: the caller already derived it for the
-    /// same entry, and re-deriving it was half of the duplicated work described on
-    /// `ProgressionLookup`.
-    func progressionVerdict(
-        for entry: ExerciseWeightEntry,
-        decision: WorkoutProgressionDecision?,
-        lookup: ProgressionLookup
-    ) -> String? {
-        guard let decision,
-              let range = lookup.repRangesByKey[entry.canonicalExerciseKey]
-        else { return nil }
-
-        let weight = formatWeight(decision.workingWeight)
-        switch decision.kind {
-        case .addLoad:
-            let next = formatWeight(
-                WorkoutProgressionEngine.nextLoad(from: decision.workingWeight, exerciseName: entry.exerciseName)
-            )
-            return "beat the \(range.low)-\(range.high) rep target at \(weight) lb — app action: increase load; next achievable step is \(next) lb"
-        case .holdBelowRange:
-            return "fell below the \(range.low)-\(range.high) rep target — app action: retain \(weight) lb while working toward the existing rep range"
-        case .reduceLoad:
-            let reduced = WorkoutProgressionEngine.reducedLoad(from: decision.workingWeight,
-                exerciseName: entry.exerciseName)
-            let action = reduced < decision.workingWeight
-                ? "app action: reduce load to \(formatWeight(reduced)) lb"
-                : "no smaller load step is available; this does not authorize an exercise substitution"
-            return "stalled under the \(range.low)-\(range.high) rep target at \(weight) lb across repeated sessions — \(action)"
-        case .holdForRecovery:
-            let repsSignal = WorkoutProgressionEngine.effortSignal(
-                for: entry.canonicalExerciseKey, from: lookup.snapshots, currentWeek: lookup.targetWeek)
-            let cause = repsSignal == .protectRecovery ? "repeated low RIR" : "last week's session ratings flagged pain or a tough week"
-            return "\(cause) at \(weight) lb — app action: retain load for recovery"
-        case .addRepsInRange:
-            if decision.isMaxedOut {
-                return "maxed out at \(weight) lb and the next step is too big to use — app action: keep the \(range.low)-\(range.high) range and \(weight) lb; this does not authorize an exercise substitution"
-            }
-            if let goal = decision.extendedRepGoal {
-                return "at \(weight) lb the next step up is a big jump — app action: keep the \(range.low)-\(range.high) range and \(weight) lb; the app itself asks the lifter to build past \(range.high) to \(goal) reps a set before increasing load"
-            }
-            return "inside the \(range.low)-\(range.high) rep target at \(weight) lb — app action: progress within the existing rep range before increasing load"
-        }
-    }
-
-    /// Single source of truth for the verdict decision so the prompt text above and the
-    /// structured validator verdicts cannot drift apart.
-    func progressionDecision(
-        for entry: ExerciseWeightEntry,
-        lookup: ProgressionLookup
-    ) -> WorkoutProgressionDecision? {
-        let key = entry.canonicalExerciseKey
-        guard let range = lookup.repRangesByKey[key] else { return nil }
-        let snapshots = lookup.snapshots
-        let latestSetLogs = WorkoutProgressionEngine.latestUsableSetLogs(
-            for: key,
-            from: snapshots
-        )
-        let effortSignal = WorkoutEffortGovernance.mergedEffortSignal(
-            WorkoutProgressionEngine.effortSignal(for: key, from: snapshots, currentWeek: lookup.targetWeek),
-            sessionRatings: lookup.sessionRatings
-        )
-        // Same stall test the card runs, from the same helper, so the prompt the AI is
-        // given and the banner the lifter reads cannot disagree about whether a load has
-        // stopped working.
-        let streak = WorkingSetAnalysis.analyze(latestSetLogs).workingWeight.map {
-            WorkoutProgressionEngine.belowFloorStreak(
-                for: key,
-                from: snapshots,
-                workingWeight: $0,
-                repFloor: range.low
-            )
-        } ?? 0
-        return WorkoutProgressionEngine.evaluate(
-            latestSetLogs: latestSetLogs,
-            summaryWeight: entry.weightLbs,
-            summaryReps: entry.repsCompleted,
-            repRange: range,
-            effortSignal: effortSignal,
-            belowFloorStreak: streak,
-            // The newest session's own prescription: the same session `latestSetLogs` grades.
-            prescribedSets: lookup.prescribedSetsByKey[key],
-            exerciseName: entry.exerciseName
-        )
+                               previousBlockDays: [WorkoutDay] = []) -> WorkoutProgressionLookup {
+        WorkoutProgressionLookup(
+            performanceLogs: performanceLogs, programs: programs, targetWeek: targetWeek,
+            sessionRatings: targetWeek == 1
+                ? WorkoutEffortGovernance.signal(startingBlockAfter: previousBlockDays.compactMap(\.ratedSessionFeedback))
+                : WorkoutEffortGovernance.signal(governingWeek: targetWeek, rated: ratedDays.compactMap(\.ratedSessionFeedback)))
     }
 
     func encodeJSONString<T: Encodable>(_ value: T, failureMessage: String) -> String? {

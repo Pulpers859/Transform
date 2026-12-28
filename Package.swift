@@ -145,6 +145,8 @@ let package = Package(
                 // one-way ratchet the lifter could never earn back.
                 "ExerciseHistoryAggregation.swift",
                 "WorkoutProgressionEngine.swift",
+                // Every logged lift, and the rep range the app keeps for it (LoggedLiftTests).
+                "WorkoutLoggedLifts.swift",
                 // Assisted pull-up/chin-up/dip progression (progress = less machine help).
                 // Foundation-only; owner request 2026-11-19.
                 "AssistedProgression.swift",
