@@ -24,7 +24,7 @@ final class WorkoutValidatorNoticeTests: XCTestCase {
             ),
             (
                 "Day 3 exercise Lat Pulldown: the coaching cue 'hold 70 lb' contradicts the app's logged progression verdict — ADD LOAD (rep ceiling beaten at 70 lb).",
-                "disagrees with your logged history", .attention
+                "disagrees with your logged history", .headsUp
             ),
             (
                 "Blueprint priority 'Quads' severely overshot its direct-set target (22.0/12.0). The weekly volume is dangerously above the evidence-based range and must be restructured.",

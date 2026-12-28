@@ -1088,7 +1088,7 @@ extension ClaudeService {
             #"hold(ing)?\s+(at\s+)?\d+(\.\d+)?\s*(lb|lbs|pound)"#,
             #"(hold|keep)(ing)?\s+(the|this|that|your)\s+(current|same)\s+(load|weight)"# + notBody,
             #"(hold|keep)(ing)?\s+(the|this|that|your)\s+load(\s*([.;!?]|$)|\s+and\s+(keep|build|own))"#,
-            #"(hold|keep)(ing)?\s+(the|this|that|your)\s+(load|weight)\s+(unchanged|the\s+same|this\s+week|where\s+it\s+is|for\s+another|and\s+own|at\s+\d+(\.\d+)?(?![\d.])(?!\s*(degrees|°)))"#,
+            #"(hold|keep)(ing)?\s+(the|this|that|your)\s+(load|weight)\s+(unchanged|the\s+same|this\s+week|where\s+it\s+is|for\s+another|and\s+own|at\s+\d+(\.\d+)?(?!\d|\.\d)(?!\s*(degrees|°)))"#,
             #"stay(ing)?\s+(at|with)\s+\d+(\.\d+)?\s*(lb|lbs|pound|[.;!?]|$)"#,
             #"stay(ing)?\s+(at|with)\s+(the|this)\s+(load|weight)(\s*([.;!?]|$)|\s+(this|for))"#,
             #"same\s+(load|weight)"# + notBody,

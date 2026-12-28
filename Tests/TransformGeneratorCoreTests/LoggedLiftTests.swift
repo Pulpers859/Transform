@@ -237,7 +237,7 @@ final class LoggedLiftTests: XCTestCase {
         for advice in ["Hold 70 lb this week.", "Hold the current load.", "Keep the same weight.", "Hold the load.",
                        "Keep the weight the same.", "Stay at 45 lbs.", "Stay with this weight.", "Stay at 70.",
                        "Hold this load and keep the reps controlled.", "Hold the weight and own every rep.",
-                       "Keep the weight where it is.", "Hold the weight for another week."] {
+                       "Keep the weight where it is.", "Hold the weight for another week.", "Keep the weight at 72.5."] {
             XCTAssertNotNil(service.coachingCueConflict(notes: advice, verdict: .addLoad), advice)
         }
     }

@@ -129,7 +129,7 @@ extension WorkoutValidatorNotice {
 
         if issue.contains("contradicts the app's logged progression verdict") {
             return notice(
-                .attention,
+                .headsUp,
                 "A coaching note disagrees with your logged history",
                 "One exercise's written cue points a different way than the progression suggestion the app calculated from your actual logs. Trust the app's suggestion on the exercise screen."
             )
