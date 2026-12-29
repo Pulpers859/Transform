@@ -708,7 +708,8 @@ nonisolated struct ExercisePerformanceLogSnapshot: Codable {
         let repText = repsCompleted.map(String.init) ?? "nil"
         // The weight as first logged, so a backup from before a bar correction still matches the
         // corrected session instead of adding it a second time.
-        return BackupDedupeKey.make(resolvedCanonicalKey, BackupDedupeKey.date(loggedAt), weightLbs - (addedBarLbs ?? 0), repText, notes)
+        return BackupDedupeKey.make(resolvedCanonicalKey, BackupDedupeKey.date(loggedAt), 
+            BarWeightCorrection.firstLoggedWeight(weightLbs, marker: addedBarLbs ?? 0, hasSets: !(setLogsJSON ?? "").isEmpty), repText, notes)
     }
 
     func makeModel() -> ExercisePerformanceLog {
@@ -1176,6 +1177,18 @@ final class DataBackupManager {
             workoutKeys.insert(item.id.uuidString)
         }
 
+        // One lift must not end up with plates-only and total weights side by side
+        // (`BarWeightCorrection.matchPhone`). Read before anything below changes this phone's records;
+        // a lift may have a summary without logs or logs without a summary.
+        let liftsOnPhone = Set(existingExercisePerformanceLogs.map(\.canonicalExerciseKey))
+            .union(existingExerciseWeights.map(\.canonicalExerciseKey))
+        let phoneMarkers: [(String, Double)] = existingExercisePerformanceLogs.map { ($0.canonicalExerciseKey, $0.addedBarLbs) }
+        let phoneSummaryMarkers: [(String, Double)] = existingExerciseWeights.map { ($0.canonicalExerciseKey, $0.addedBarLbs) }
+        let phoneBars = Dictionary(phoneMarkers + phoneSummaryMarkers, uniquingKeysWith: { max($0, $1) })
+        let backupMarkers: [(String, Double)] = (payload.exercisePerformanceLogs ?? []).map { ($0.resolvedCanonicalKey, $0.addedBarLbs ?? 0) }
+        let backupSummaryMarkers: [(String, Double)] = (payload.exerciseWeights ?? []).map { ($0.resolvedCanonicalKey, $0.addedBarLbs ?? 0) }
+        let backupBars = Dictionary(backupMarkers + backupSummaryMarkers, uniquingKeysWith: { max($0, $1) })
+
         for item in payload.exerciseWeights ?? [] {
             let key = item.dedupeKey
             if let existing = mainActorFirst(
@@ -1193,13 +1206,6 @@ final class DataBackupManager {
             exerciseWeightKeys.insert(key)
         }
 
-        // One lift must not end up with plates-only and total weights side by side
-        // (`BarWeightCorrection.matchPhone`).
-        let liftsOnPhone = Set(existingExercisePerformanceLogs.map(\.canonicalExerciseKey))
-        let phoneBars = Dictionary(existingExercisePerformanceLogs.map { ($0.canonicalExerciseKey, $0.addedBarLbs) },
-                                   uniquingKeysWith: { max($0, $1) })
-        let backupBars = Dictionary((payload.exercisePerformanceLogs ?? []).map { ($0.resolvedCanonicalKey, $0.addedBarLbs ?? 0) },
-                                    uniquingKeysWith: { max($0, $1) })
         for item in payload.exercisePerformanceLogs ?? [] {
             let key = item.dedupeKey
             guard !exercisePerformanceLogKeys.contains(key) else { continue }
@@ -1209,6 +1215,16 @@ final class DataBackupManager {
                 phoneBar: max(0, phoneBars[log.canonicalExerciseKey] ?? 0), backupBar: max(0, backupBars[log.canonicalExerciseKey] ?? 0))
             modelContext.insert(log)
             exercisePerformanceLogKeys.insert(key)
+        }
+
+        let differentBars = Set(phoneBars.filter { key, bar in
+            bar > 0 && (backupBars[key] ?? 0) > 0 && bar != backupBars[key]
+        }.keys)
+        if !differentBars.isEmpty {
+            let allLogs = try modelContext.fetch(FetchDescriptor<ExercisePerformanceLog>())
+            for entry in existingExerciseWeights where differentBars.contains(entry.canonicalExerciseKey) {
+                BarWeightCorrection.rebuildSummary(entry, from: allLogs)
+            }
         }
 
         _ = try ExerciseWeightStore.normalizeAndConsolidate(in: modelContext)

@@ -52,6 +52,24 @@ final class BarWeightCorrectionTests: XCTestCase {
         XCTAssertEqual(numbers(later), [140, 140])
     }
 
+    /// A newer session at the same weight changes only the summary's date.
+    func testUndoRefusesWhenTheSummaryMovedOn() throws {
+        let logs = [log(press, [90], daysAgo: 9)], entries = [entry(press, last: 90, best: 95)]
+        let change = try BarWeightCorrection.add([logs[0].canonicalExerciseKey: 45], logs: logs, entries: entries)
+        entries[0].loggedAt = entries[0].loggedAt.addingTimeInterval(86_400)
+        XCTAssertThrowsError(try BarWeightCorrection.undo(change))
+        XCTAssertEqual(entries[0].weightLbs, 135)
+    }
+
+    func testTheSummaryIsRebuiltFromItsOwnLogs() {
+        let logs = [log(press, [105, 105], daysAgo: 9), log(press, [140], daysAgo: 1), log("Cable Fly", [300], daysAgo: 0)]
+        logs[0].addedBarLbs = 35
+        let summary = entry(press, last: 130, best: 130)
+        BarWeightCorrection.rebuildSummary(summary, from: logs)
+        XCTAssertEqual([summary.weightLbs, summary.bestWeightLbs, summary.addedBarLbs], [140, 140, 35])
+        XCTAssertEqual(summary.loggedAt, logs[1].loggedAt)
+    }
+
     func testUndoPutsBackExactlyWhatWasThere() throws {
         let logs = [log(press, [90, 85], daysAgo: 2, warmup: 45), log(press, [80], daysAgo: 9)]
         let entries = [entry(press, last: 90, best: 95)]
@@ -83,6 +101,10 @@ final class BarWeightCorrectionTests: XCTestCase {
         _ = try BarWeightCorrection.add([warmupOnly.canonicalExerciseKey: 45], logs: [warmupOnly], entries: [])
         XCTAssertFalse(warmupOnly.holdsLoggedWork)
         XCTAssertEqual(numbers(warmupOnly), [0, 90])
+        XCTAssertEqual(BarWeightCorrection.firstLoggedWeight(0, marker: warmupOnly.addedBarLbs, hasSets: false), 0,
+                       "an older backup must still recognise this row")
+        XCTAssertEqual(BarWeightCorrection.firstLoggedWeight(135, marker: 45, hasSets: true), 90)
+        XCTAssertEqual(BarWeightCorrection.firstLoggedWeight(95, marker: -45, hasSets: true), 140)
     }
 
     /// Text that cannot be read decodes to nothing; writing that back would erase the workout. One bad

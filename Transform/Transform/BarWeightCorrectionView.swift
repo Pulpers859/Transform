@@ -69,7 +69,8 @@ struct BarWeightCorrectionView: View {
             Button("Add Bar Weight") { apply(chosen) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(chosen.map { "\($0.name): \(formatWeight(bar($0) ?? 0)) lb" }.joined(separator: "\n"))
+            Text(chosen.map { "\($0.name): \(formatWeight(bar($0) ?? 0)) lb" }.joined(separator: "\n")
+                + "\nCheck the numbers right after. You can only undo this before leaving the screen.")
         }
         .alert("Barbell Weights", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) {}
@@ -150,7 +151,9 @@ struct BarWeightCorrectionView: View {
             return
         }
         guard PersistenceReporter.save(modelContext, operation: "undoing the barbell weight correction") else {
-            message = "Couldn't save the undo. Close the app and check these exercises."
+            lastChange = nil
+            modelContext.rollback()
+            message = "Couldn't save the undo. Close the app, open it again and check these exercises."
             return
         }
         lastChange = nil
