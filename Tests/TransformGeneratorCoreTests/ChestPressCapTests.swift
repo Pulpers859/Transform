@@ -6,14 +6,46 @@ import XCTest
 final class ChestPressCapTests: XCTestCase {
     private let service = ClaudeService.shared
 
-    func testAFourthChestPressIsRefusedAndOtherWorkIsNot() {
-        let three = [(name: "Incline Dumbbell Press", target: "Upper Chest"), (name: "Incline Barbell Press", target: "Upper Chest"),
-                     (name: "Machine Chest Press", target: "Chest")]
-        XCTAssertFalse(service.dayPatternCapAllows(candidateName: "Dumbbell Bench Press", candidateTarget: "Chest", in: three))
-        XCTAssertTrue(service.dayPatternCapAllows(candidateName: "Dumbbell Bench Press", candidateTarget: "Chest", in: Array(three.dropFirst())))
-        for (name, target) in [("Low-Incline Cable Fly", "Upper Chest"), ("Machine Shoulder Press", "Deltoids"), ("Rope Triceps Pressdown", "Triceps")] {
-            XCTAssertTrue(service.dayPatternCapAllows(candidateName: name, candidateTarget: target, in: three), name)
+    private func plan(_ presses: [(String, String, Int)], history: Set<String> = []) -> ClaudeService.SubstitutionPlanningBaseline {
+        let intent = service.trainingIntentPlan(from: PlanningPersonaFixtures.analysis(PlanningPersonaFixtures.lifters[5]))
+        let blueprint = service.programBlueprint(for: intent, weekNumber: 1)
+        let day = blueprint.dayPlans.firstIndex { $0.style == "Push" } ?? 0
+        var menus = [[ClaudeService.PreSelectedExercise]](repeating: [], count: 7)
+        menus[day] = presses.map { name, target, sets in
+            .init(exerciseName: name, muscleTarget: target,
+                  movementPattern: service.exerciseMetadata(forExerciseName: name, muscleTarget: target).movementPattern,
+                  role: service.proceduralExerciseRole(for: name, muscleTarget: target), prescribedSets: sets)
         }
+        return .init(menus: menus, blueprint: blueprint, weekNumber: 1, lockedPrefixCounts: Array(repeating: 0, count: 7),
+                     retainedKeysByDay: Array(repeating: [], count: 7), exerciseHistory: nil,
+                     selectionFocusIntents: Array(repeating: nil, count: 7))
+    }
+
+    private let ownersDay = [("Incline Dumbbell Press", "Upper Chest", 4), ("Incline Barbell Press", "Upper Chest", 3),
+                             ("Machine Chest Press", "Chest", 3), ("Dumbbell Bench Press", "Chest", 2), ("Rope Triceps Pressdown", "Triceps", 3)]
+
+    /// His own day: the two-set bench becomes a chest fly at two sets and nothing else moves.
+    func testTheSmallestOfFourPressesBecomesAFlyAtTheSameSets() throws {
+        let before = plan(ownersDay)
+        let after = service.limitingChestPresses(before, previousWeekDays: [], excluding: [])
+        let old = before.menus.joined().map { $0 }, new = after.menus.joined().map { $0 }
+        XCTAssertEqual(old.count, new.count)
+        XCTAssertEqual(old.map(\.prescribedSets), new.map(\.prescribedSets))
+        let changed = zip(old, new).filter { $0.exerciseName != $1.exerciseName }
+        XCTAssertEqual(changed.map { $0.0.exerciseName }, ["Dumbbell Bench Press"])
+        let fly = try XCTUnwrap(changed.first?.1)
+        XCTAssertEqual(fly.movementPattern, "Fly")
+        XCTAssertEqual(service.exerciseMetadata(forExerciseName: fly.exerciseName, muscleTarget: "Chest").primaryAreas, ["Chest"])
+        // Same fly next week, and never one the lifter leaves out.
+        let excluded = service.limitingChestPresses(before, previousWeekDays: [],
+                                                    excluding: [ExerciseWeightEntry.canonicalLookupKey(fly.exerciseName)])
+        XCTAssertFalse(excluded.menus.joined().contains { $0.exerciseName == fly.exerciseName })
+    }
+
+    func testThreePressesAreLeftAlone() {
+        let before = plan(Array(ownersDay.dropFirst()))
+        XCTAssertEqual(service.limitingChestPresses(before, previousWeekDays: [], excluding: []).menus.joined().map(\.exerciseName),
+                       before.menus.joined().map(\.exerciseName))
     }
 
     func testNoPlannedDayCarriesFourChestPresses() {

@@ -210,9 +210,6 @@ extension ClaudeService {
         guard abs(asked - delivered) > 0.0001 else {
             return "\(formatStimulusValue(asked)) \(unit)"
         }
-        if delivered > asked {
-            return "\(formatStimulusValue(delivered)) \(unit) (raised from \(formatStimulusValue(asked)) for this week)"
-        }
         return "\(formatStimulusValue(asked)) \(unit) (trimmed to \(formatStimulusValue(delivered)) \(trimReason))"
     }
 
@@ -270,31 +267,11 @@ extension ClaudeService {
         """
     }
 
-    /// EvidenceProfile.md VOL-003 [confidence: low]. A High or Medium priority gets one more weekly
-    /// set in week 2 and two more in week 3, inside its VOL-001 band.
-    ///
-    /// Its target was fixed all block, so every set weeks 2 and 3 added went to muscles the lifter
-    /// had not picked (council review 2026-12-27: 27 of 27). Not raised when recovery or nutrition is
-    /// constrained, or for a fat-loss goal, which hold volume on purpose. Pinned by FocusBuildTests.
-    func buildingFocus(_ intent: MusclePriorityIntent, weekNumber: Int, calibration: ProgramCalibrationProfile) -> MusclePriorityIntent {
-        let level = normalizedPriorityLevel(intent.priorityLevel, rank: intent.rank)
-        guard (2...3).contains(weekNumber), level != "Low",
-              !calibration.recoveryConstrained, !calibration.poorNutritionAdherence,
-              calibration.goalPolicy?.mode != .fatLoss,
-              let ceiling = evidenceProfile.directSetTargetsByPriority[level]?.upperBound else { return intent }
-        let raised = max(intent.weeklyDirectSetTarget, min(ceiling, intent.weeklyDirectSetTarget + Double(weekNumber - 1)))
-        var built = intent
-        built.weeklyStimulusTarget += raised - intent.weeklyDirectSetTarget
-        built.weeklyDirectSetTarget = raised
-        return built
-    }
-
     func programBlueprint(for trainingIntent: TrainingIntentPlan, weekNumber: Int) -> ProgramBlueprint {
         let trainingDays = max(4, min(6, trainingIntent.weeklyTrainingDays ?? evidenceProfile.defaultTrainingDays))
-        let intents = mergedPriorityIntents(trainingIntent.priorities)
-        // Days are laid out from the week-1 targets. Styles and focus days are scored on the set
-        // target, so building them from the raised one could move sessions between weeks.
-        let allocations = intents.map { blueprintAllocation(for: $0) }
+        let allocations = mergedPriorityIntents(trainingIntent.priorities).map { intent in
+            blueprintAllocation(for: intent)
+        }
         let dayPlans = buildBlueprintDayPlans(
             trainingDays: trainingDays,
             priorityAllocations: allocations,
@@ -324,9 +301,7 @@ extension ClaudeService {
             evidenceVersion: evidenceProfile.version,
             splitRecommendation: trainingIntent.splitRecommendation,
             weeklyTrainingDays: plannedTrainingDays,
-            priorityAllocations: styleFeasibleAllocations(intents.map {
-                blueprintAllocation(for: buildingFocus($0, weekNumber: weekNumber, calibration: trainingIntent.calibration))
-            }, dayPlans: dayPlans),
+            priorityAllocations: styleFeasibleAllocations(allocations, dayPlans: dayPlans),
             dayPlans: dayPlans,
             topLeverageChange: trainingIntent.topLeverageChange,
             posturalFocus: trainingIntent.posturalFocus,

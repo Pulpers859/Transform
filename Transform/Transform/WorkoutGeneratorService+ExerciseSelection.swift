@@ -255,8 +255,6 @@ extension ClaudeService {
         return candidateStem == gripVariantStem(forExerciseName: otherName)
     }
 
-    static let chestPressPatterns: Set<String> = ["Incline Press", "Horizontal Press"]
-
     /// A single session gets at most 2 exercises of the same movement pattern. This is the
     /// selection-time guard against menus like four vertical pulls or three flat presses in
     /// one day — previously only penalized during fatigue trimming, never prevented.
@@ -268,9 +266,6 @@ extension ClaudeService {
     ///
     /// Grip variants of one movement are capped at ONE regardless of pattern budget — see
     /// `isGripVariantDuplicate`. Two of them are not two exercises.
-    ///
-    /// Chest presses are capped at THREE together (SEQ-003). Incline and flat presses are separate
-    /// patterns, so two of each made four presses in one session. Pinned by ChestPressCapTests.
     func dayPatternCapAllows(
         candidateName: String,
         candidateTarget: String,
@@ -296,10 +291,10 @@ extension ClaudeService {
         guard let pattern = menuMovementPattern(forExerciseName: candidateName, muscleTarget: candidateTarget) else {
             return true
         }
-        let selectedPatterns = selected.compactMap { menuMovementPattern(forExerciseName: $0.name, muscleTarget: $0.target) }
-        if Self.chestPressPatterns.contains(pattern),
-           selectedPatterns.filter({ Self.chestPressPatterns.contains($0) }).count >= 3 { return false }
-        return selectedPatterns.filter { $0 == pattern }.count < 2
+        let matches = selected.filter {
+            menuMovementPattern(forExerciseName: $0.name, muscleTarget: $0.target) == pattern
+        }.count
+        return matches < 2
     }
 
     func metadataFocusExerciseCatalog(for focusArea: String) -> [(name: String, target: String)] {
@@ -2364,13 +2359,82 @@ extension ClaudeService {
         appearancePlanningReport?("session capacity planning: \(capacityFinalized.decision)")
         appearancePlanningReport?("optional rowing balance: \(rowFinalized.decision)")
         appearancePlanningReport?("optional core placement: \(coreFinalized.decision)")
-        setFundingReport?(coreFinalized.receipts)
+        let pressLimited = limitingChestPresses(
+            coreFinalized.plan, previousWeekDays: previousWeekDays ?? [],
+            excluding: avoidedExercises.union(deprioritizedExercises))
+        setFundingReport?(coreFinalized.receipts.map { receipt in
+            let slot = pressLimited.menus[receipt.dayIndex][receipt.exerciseIndex]
+            guard slot.exerciseName != receipt.exerciseName else { return receipt }
+            return SetFundingObservation(
+                dayIndex: receipt.dayIndex, exerciseIndex: receipt.exerciseIndex, exerciseName: slot.exerciseName,
+                muscleTarget: slot.muscleTarget, prescribedSets: slot.prescribedSets, rejection: receipt.rejection)
+        })
         capacityPlanningReport?(baseline, capacityFinalized)
         rowPlanningReport?(capacityFinalized.plan, rowFinalized)
         pressdownPlanningReport?(rowFinalized.plan, finalized)
         corePlanningReport?(finalized.plan, coreFinalized)
-        menuPlanningTrace?("finalized", coreFinalized.plan.menus)
-        return coreFinalized.plan
+        menuPlanningTrace?("finalized", pressLimited.menus)
+        return pressLimited
+    }
+
+    // MARK: - Chest Press Limit (menu-level)
+
+    static let chestPressPatterns: Set<String> = ["Incline Press", "Horizontal Press"]
+
+    /// EvidenceProfile.md SEQ-003 [confidence: low-moderate]. At most three chest presses a day.
+    ///
+    /// Two of each movement pattern are allowed, and incline and flat presses are different
+    /// patterns, so a push day could carry four (owner's week, 2026-12-29). The smallest press
+    /// becomes a fly for the same primary muscle at the same sets, so no muscle's direct sets
+    /// change. Done to the finished week on purpose: refusing the fourth press while exercises were
+    /// still being chosen reshuffled a day that was already fine and cost it its lateral raise.
+    /// A day with no suitable fly is left alone. Pinned by ChestPressCapTests.
+    func limitingChestPresses(_ plan: SubstitutionPlanningBaseline, previousWeekDays: [WorkoutDayResponse],
+                              excluding excludedKeys: Set<String>) -> SubstitutionPlanningBaseline {
+        func key(_ name: String) -> String { ExerciseWeightEntry.canonicalLookupKey(name) }
+        func areas(_ name: String, _ target: String) -> Set<String> {
+            Set(exerciseMetadata(forExerciseName: name, muscleTarget: target).primaryAreas.map(normalizedPriorityText))
+        }
+        let lastWeek = Set(previousWeekDays.flatMap(\.exercises).map { key($0.exerciseName) })
+        let flies = exerciseMetadataEntries.filter { $0.movementPattern == "Fly" && !excludedKeys.contains(key($0.canonicalName)) }
+        var menus = plan.menus
+        for day in menus.indices where plan.blueprint.dayPlans.indices.contains(day) {
+            let style = canonicalTrainingStyle(plan.blueprint.dayPlans[day].style)
+            let presses = menus[day].indices.filter { Self.chestPressPatterns.contains(menus[day][$0].movementPattern) }
+            guard presses.count > 3 else { continue }
+            // Fewest sets first; of equals, the one trained last.
+            let smallest = presses.sorted {
+                (menus[day][$0].prescribedSets, -$0) < (menus[day][$1].prescribedSets, -$1)
+            }
+            for slot in smallest.prefix(presses.count - 3) {
+                let press = menus[day][slot]
+                var others = menus[day].map { (name: $0.exerciseName, target: $0.muscleTarget) }
+                others.remove(at: slot)
+                let planned = Set(menus.joined().map { key($0.exerciseName) })
+                let options = flies.filter { fly in
+                    areas(fly.canonicalName, press.muscleTarget) == areas(press.exerciseName, press.muscleTarget)
+                        && !others.contains { key($0.name) == key(fly.canonicalName) }
+                        && dayPatternCapAllows(candidateName: fly.canonicalName, candidateTarget: press.muscleTarget, in: others)
+                        && exerciseMatchesDayStyle(WorkoutExerciseResponse(
+                            exerciseName: fly.canonicalName, sets: press.prescribedSets, reps: "", tempo: "", restSeconds: 0,
+                            notes: "", muscleTarget: press.muscleTarget), style: style)
+                        && !reportedShoulderPainImplicates(exerciseName: fly.canonicalName, muscleTarget: press.muscleTarget,
+                                                           injuryRiskFocus: plan.blueprint.injuryRiskFocus)
+                }
+                // Last week's fly first, so a block keeps the same one; then one not used this week.
+                guard let fly = options.first(where: { lastWeek.contains(key($0.canonicalName)) && !planned.contains(key($0.canonicalName)) })
+                        ?? options.first(where: { !planned.contains(key($0.canonicalName)) })
+                        ?? options.first else { continue }
+                menus[day][slot] = PreSelectedExercise(
+                    exerciseName: fly.canonicalName, muscleTarget: press.muscleTarget, movementPattern: fly.movementPattern,
+                    role: proceduralExerciseRole(for: fly.canonicalName, muscleTarget: press.muscleTarget),
+                    prescribedSets: press.prescribedSets)
+            }
+        }
+        return SubstitutionPlanningBaseline(
+            menus: menus, blueprint: plan.blueprint, weekNumber: plan.weekNumber, lockedPrefixCounts: plan.lockedPrefixCounts,
+            retainedKeysByDay: plan.retainedKeysByDay, exerciseHistory: plan.exerciseHistory,
+            selectionFocusIntents: plan.selectionFocusIntents, roleFloorAdmission: plan.roleFloorAdmission)
     }
 
     // MARK: - Deload Continuity (menu-level)
