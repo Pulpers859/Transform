@@ -1453,7 +1453,7 @@ struct ExerciseCard: View {
         if let translated = crossPrescriptionSuggestion { return translated }
         // A brand-new exercise has nothing to suggest from. Between-block rotation makes this
         // routine rather than rare, so say how to pick the first load instead of saying nothing.
-        guard let log = latestWeightLog else { return .firstSession(targetRIR: exercise.targetRIR) }
+        guard let log = latestWeightLog else { return .firstSession(targetRIR: exercise.targetRIR, exerciseName: exercise.exerciseName) }
         guard let graded = gradedSessionPrescription else { return nil }
         if gradesAssistedSession {
             return assistedSuggestion(repRange: graded.repRange, prescribedSets: graded.prescribedSets)
@@ -3519,11 +3519,12 @@ struct ProgressionSuggestion {
     /// Shown when an exercise has no history at all, which between-block rotation makes routine.
     /// It says how to choose a first load; it does not own progression, so it does not hide the
     /// coaching note's own progression wording (`isFirstSession`).
-    static func firstSession(targetRIR: Int?) -> ProgressionSuggestion {
+    static func firstSession(targetRIR: Int?, exerciseName: String) -> ProgressionSuggestion {
         let spare = max(targetRIR ?? 2, 1)
+        let bar = WorkoutProgressionEngine.isBarbellLift(exerciseName) ? " Count the bar in the weight." : ""
         return ProgressionSuggestion(
             icon: firstSessionIcon,
-            text: "New exercise. Pick a weight (or an easier version, if bodyweight) you can do for the target reps with about \(spare) reps to spare, then log it. Next time the app suggests one.",
+            text: "New exercise. Pick a weight (or an easier version, if bodyweight) you can do for the target reps with about \(spare) reps to spare, then log it.\(bar) Next time the app suggests one.",
             color: TFColor.info
         )
     }

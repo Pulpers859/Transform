@@ -279,6 +279,8 @@ nonisolated struct ExerciseWeightSnapshot: Codable {
     let bestLoggedAt: Date?
     let bestRepsCompleted: Int?
     let bestNotes: String?
+    /// `ExerciseWeightEntry.addedBarLbs`; absent in older backups.
+    var addedBarLbs: Double? = nil
 }
 
 nonisolated struct ExercisePerformanceLogSnapshot: Codable {
@@ -300,6 +302,8 @@ nonisolated struct ExercisePerformanceLogSnapshot: Codable {
     var prescribedTargetRIR: Int? = nil
     /// Warm-up sets (`ExercisePerformanceLog.warmupSetsJSON`); absent in older backups.
     var warmupSetsJSON: String? = nil
+    /// `ExercisePerformanceLog.addedBarLbs`; absent in older backups.
+    var addedBarLbs: Double? = nil
 }
 
 // `ProfileSettingsSnapshot` lives in ProfileSettingsBackup.swift so the headless tests
@@ -602,7 +606,8 @@ nonisolated struct ExercisePerformanceLogSnapshot: Codable {
             bestWeightLbs: entry.hasBestRecord ? entry.bestWeightLbs : entry.weightLbs,
             bestLoggedAt: entry.bestLoggedAt ?? entry.loggedAt,
             bestRepsCompleted: entry.bestRepsCompleted ?? entry.repsCompleted,
-            bestNotes: entry.hasBestRecord ? entry.bestNotes : entry.notes
+            bestNotes: entry.hasBestRecord ? entry.bestNotes : entry.notes,
+            addedBarLbs: entry.addedBarLbs > 0 ? entry.addedBarLbs : nil
         )
     }
 
@@ -623,14 +628,20 @@ nonisolated struct ExercisePerformanceLogSnapshot: Codable {
         entry.bestLoggedAt = bestLoggedAt ?? loggedAt
         entry.bestRepsCompleted = bestRepsCompleted ?? repsCompleted
         entry.bestNotes = bestNotes ?? notes
+        entry.addedBarLbs = addedBarLbs ?? 0
         return entry
     }
 
     func merge(into entry: ExerciseWeightEntry) {
+        // One side corrected for the bar and the other not: bring the backup's numbers to this
+        // phone's side first, or an older backup would put plates-only weights back
+        // (`BarWeightCorrection`).
+        let backupBar = addedBarLbs ?? 0
+        let bar = entry.addedBarLbs > 0 && backupBar > 0 ? 0 : entry.addedBarLbs - backupBar
         let incomingLast = ExerciseWeightEntry(
             loggedAt: loggedAt,
             exerciseName: exerciseName,
-            weightLbs: weightLbs,
+            weightLbs: weightLbs + bar,
             repsCompleted: repsCompleted,
             notes: notes
         )
@@ -644,7 +655,7 @@ nonisolated struct ExercisePerformanceLogSnapshot: Codable {
             entry.notes = incomingLast.notes
         }
 
-        let incomingBestWeight = bestWeightLbs ?? weightLbs
+        let incomingBestWeight = (bestWeightLbs ?? weightLbs) + bar
         let incomingBestDate = bestLoggedAt ?? loggedAt
         let incomingBestNotes = bestNotes ?? notes
         // The shared best ordering (`ExerciseBestRule`; follow-up review 2026-11-24): this used
@@ -689,13 +700,16 @@ nonisolated struct ExercisePerformanceLogSnapshot: Codable {
             prescribedSets: entry.recordedPrescribedSets,
             prescribedReps: entry.prescribedReps.isEmpty ? nil : entry.prescribedReps,
             prescribedTargetRIR: entry.recordedTargetRIR,
-            warmupSetsJSON: entry.warmupSetsJSON.isEmpty ? nil : entry.warmupSetsJSON
+            warmupSetsJSON: entry.warmupSetsJSON.isEmpty ? nil : entry.warmupSetsJSON,
+            addedBarLbs: entry.addedBarLbs > 0 ? entry.addedBarLbs : nil
         )
     }
 
     var dedupeKey: String {
         let repText = repsCompleted.map(String.init) ?? "nil"
-        return BackupDedupeKey.make(resolvedCanonicalKey, BackupDedupeKey.date(loggedAt), weightLbs, repText, notes)
+        // The weight as first logged, so a backup from before a bar correction still matches the
+        // corrected session instead of adding it a second time.
+        return BackupDedupeKey.make(resolvedCanonicalKey, BackupDedupeKey.date(loggedAt), weightLbs - (addedBarLbs ?? 0), repText, notes)
     }
 
     func makeModel() -> ExercisePerformanceLog {
@@ -714,6 +728,7 @@ nonisolated struct ExercisePerformanceLogSnapshot: Codable {
         entry.canonicalExerciseKey = resolvedCanonicalKey
         entry.setLogsJSON = setLogsJSON ?? ""
         entry.warmupSetsJSON = warmupSetsJSON ?? ""
+        entry.addedBarLbs = addedBarLbs ?? 0
         return entry
     }
 }
@@ -1170,10 +1185,20 @@ final class DataBackupManager {
             exerciseWeightKeys.insert(key)
         }
 
+        // A lift corrected on this phone but not in the backup: its older sessions come back as
+        // plates only and get the same bar.
+        let barOnThisPhone = Dictionary(existingExercisePerformanceLogs.filter { $0.addedBarLbs > 0 }
+            .map { ($0.canonicalExerciseKey, $0.addedBarLbs) }, uniquingKeysWith: { first, _ in first })
+        let correctedInBackup = Set((payload.exercisePerformanceLogs ?? []).filter { ($0.addedBarLbs ?? 0) > 0 }
+            .map(\.resolvedCanonicalKey))
         for item in payload.exercisePerformanceLogs ?? [] {
             let key = item.dedupeKey
             guard !exercisePerformanceLogKeys.contains(key) else { continue }
-            modelContext.insert(item.makeModel())
+            let log = item.makeModel()
+            if !correctedInBackup.contains(log.canonicalExerciseKey), let bar = barOnThisPhone[log.canonicalExerciseKey] {
+                BarWeightCorrection.correctRestored(log, barLbs: bar)
+            }
+            modelContext.insert(log)
             exercisePerformanceLogKeys.insert(key)
         }
 

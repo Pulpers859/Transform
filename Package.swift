@@ -147,6 +147,8 @@ let package = Package(
                 "WorkoutProgressionEngine.swift",
                 // Every logged lift, and the rep range the app keeps for it (LoggedLiftTests).
                 "WorkoutLoggedLifts.swift",
+                // Adds the bar to plates-only barbell logs (BarWeightCorrectionTests).
+                "BarWeightCorrection.swift",
                 // Assisted pull-up/chin-up/dip progression (progress = less machine help).
                 // Foundation-only; owner request 2026-11-19.
                 "AssistedProgression.swift",

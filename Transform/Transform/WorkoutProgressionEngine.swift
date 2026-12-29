@@ -688,7 +688,7 @@ enum WorkoutProgressionEngine {
         return tokens.contains("db")
     }
 
-    private static func isBarbellLift(_ name: String) -> Bool {
+    static func isBarbellLift(_ name: String) -> Bool {
         // Resolve legacy aliases for this calculation only; never rewrite saved names/keys.
         let resolved = ExerciseNameDisambiguation.resolved(name).lowercased()
         let tokens = resolved.split { !$0.isLetter }.map(String.init)

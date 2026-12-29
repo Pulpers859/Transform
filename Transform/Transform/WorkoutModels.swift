@@ -703,6 +703,9 @@ class ExerciseWeightEntry {
     var bestLoggedAt: Date?
     var bestRepsCompleted: Int?
     var bestNotes: String = ""
+    /// Bar weight added by `BarWeightCorrection`; 0 when never corrected. Additive lightweight
+    /// migration: a new column with a default, no stored row is read or rewritten.
+    var addedBarLbs: Double = 0
 
     // Legacy relationship retained for schema compatibility. Weight summaries are
     // now resolved globally by canonical exercise key instead of belonging to a
@@ -958,6 +961,9 @@ class ExercisePerformanceLog {
     /// of them needed changing. Same additive lightweight migration as the fields above;
     /// "" means none. Carried in backups by `ExercisePerformanceLogSnapshot.warmupSetsJSON`.
     var warmupSetsJSON: String = ""
+    /// Bar weight added by `BarWeightCorrection` to every set of this session; 0 when never
+    /// corrected. Same additive lightweight migration as the fields above.
+    var addedBarLbs: Double = 0
 
     init(
         loggedAt: Date = .now,

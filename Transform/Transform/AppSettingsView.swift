@@ -53,6 +53,12 @@ struct AppSettingsView: View {
                     } label: {
                         Label("Sleep Source", systemImage: "bed.double.fill")
                     }
+
+                    NavigationLink {
+                        BarWeightCorrectionView()
+                    } label: {
+                        Label("Barbell Weights", systemImage: "dumbbell.fill")
+                    }
                 } header: {
                     Text("You")
                 }
