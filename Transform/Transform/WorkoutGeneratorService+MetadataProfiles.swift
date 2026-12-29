@@ -1356,7 +1356,11 @@ extension ClaudeService {
         // paraphrase gap it would close. Every addition below is a multi-word claim that the
         // session is easy on the system, not a bare mention that fatigue exists.
         if containsAny(combined, keywords: [
-            "low fatigue", "low-fatigue", "recovery", "deload", "easy",
+            // Whole claims about the day, never the bare words: the note includes the warm-up, and
+            // "5 min easy bike" on a heavy day bought a second AI call (2026-12-29).
+            "low fatigue", "low-fatigue", "deload",
+            "recovery session", "recovery day", "recovery workout", "active recovery",
+            "easy session", "easy day", "easy workout", "easier session", "easier day",
             "without adding fatigue", "won't add fatigue", "wont add fatigue",
             "not add fatigue", "won't add much fatigue",
             "keep fatigue low", "keeping fatigue low", "keeps fatigue low",

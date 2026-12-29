@@ -221,10 +221,26 @@ final class ValidatorCoverageGapTests: XCTestCase {
             return
         }
 
-        XCTAssertEqual(service.validationDisposition(for: issue, menuLocked: true), .correctionPass)
-        XCTAssertEqual(service.validationDisposition(for: issue, menuLocked: false), .correctionPass)
+        XCTAssertEqual(service.validationDisposition(for: issue, menuLocked: true), .acceptableWarning)
+        XCTAssertEqual(service.validationDisposition(for: issue, menuLocked: false), .acceptableWarning)
 
         assertNotFallbackNotice(issue)
+    }
+
+    /// The note carries the warm-up, so bare "easy" and "recovery" are not claims about the day.
+    func testOrdinaryWarmUpWordsAreNotAnEasyDayClaim() {
+        let lifts = [exercise("Back Squat", "Quads", sets: 3), exercise("Barbell Romanian Deadlift", "Hamstrings", sets: 3)]
+        func flagged(_ note: String) -> Bool {
+            service.validateNoteContradictions(on: day(1, exercises: lifts, notes: note), blueprint: minimalBlueprint(), dayStart: 1)
+                .contains { $0.contains("notes describe a low-fatigue") }
+        }
+        for note in ["Quads lead today.\nWarm-up: 5 min easy bike, hip openers", "Rest fully so recovery keeps up with the load.",
+                     "Take the first set easy to groove the path."] {
+            XCTAssertFalse(flagged(note), note)
+        }
+        for note in ["An easy day for the legs.", "Treat this as a recovery session.", "A light session."] {
+            XCTAssertTrue(flagged(note), note)
+        }
     }
 
     // MARK: - The deload exemption

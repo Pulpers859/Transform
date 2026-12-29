@@ -1577,7 +1577,8 @@ extension ClaudeService {
     var modelOwnedAcceptableWarningPatterns: [String] {
         [
             "rep bands in one week",
-            "contradicts the app's logged progression verdict"
+            "contradicts the app's logged progression verdict",
+            "notes describe a low-fatigue"
         ]
     }
 
@@ -1598,6 +1599,8 @@ extension ClaudeService {
             // it survived, on a guess from wording that three rewrites could not make reliable. The
             // card's own progression line is right either way, and the lifter's notice says so.
             "contradicts the app's logged progression verdict",
+            // The same kind of guess, free since 2026-12-29 for the same reason.
+            "notes describe a low-fatigue",
             "undershot its targeted exercise-slot goal",
             "undershot its weighted stimulus target",
             "Too few anchor lifts carried over",
@@ -1688,7 +1691,6 @@ extension ClaudeService {
             "excessive lower-back stress",
             "excessive knee joint stress",
             "already reached its weekly target",
-            "notes describe a low-fatigue",
             "notes describe a shoulder-friendly",
             "notes claim",
             "notes contradict the actual programming",
