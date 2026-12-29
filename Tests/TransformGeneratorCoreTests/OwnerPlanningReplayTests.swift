@@ -76,7 +76,15 @@ final class OwnerPlanningReplayTests: XCTestCase {
         let coreInput = try XCTUnwrap(preCore)
         let coreResult = try XCTUnwrap(core)
         XCTAssertEqual(snapshot(coreInput.menus), snapshot(pressdownResult.plan.menus))
-        XCTAssertEqual(snapshot(delivered.menus), snapshot(coreResult.plan.menus))
+        // The last step may only swap the fourth chest press for a fly at the same sets (SEQ-003).
+        let pressSwaps = delivered.menus.indices.flatMap { day in
+            delivered.menus[day].indices.compactMap { slot -> String? in
+                let old = coreResult.plan.menus[day][slot], new = delivered.menus[day][slot]
+                guard snapshot([[old]]) != snapshot([[new]]) else { return nil }
+                return "\(old.exerciseName) \(old.prescribedSets) \(old.muscleTarget) -> \(new.exerciseName) \(new.prescribedSets) \(new.muscleTarget)"
+            }
+        }
+        XCTAssertEqual(pressSwaps, ["Dumbbell Bench Press 2 Chest -> Cable Crossover 2 Chest"])
         XCTAssertEqual(delivered.blueprint, coreResult.plan.blueprint)
         XCTAssertEqual(snapshot(pressdownInput.menus), snapshot(rowFinalization.plan.menus))
         // This complete, admitted week reproduced the missed repair: selection used one-set
@@ -114,7 +122,8 @@ final class OwnerPlanningReplayTests: XCTestCase {
             }
         }
         XCTAssertEqual(publishedFunding.map { "\($0.dayIndex)|\($0.exerciseIndex)|\($0.exerciseName)|\($0.muscleTarget)|\($0.prescribedSets)" }, expectedReceipts)
-        XCTAssertEqual(publishedFunding, pressdownResult.receipts)
+        // Names are checked above; the swap must not change any slot's funding reason.
+        XCTAssertEqual(publishedFunding.map(\.rejection), pressdownResult.receipts.map(\.rejection))
         XCTAssertEqual(delivered.menus[3].first { $0.exerciseName == "Rope Triceps Pressdown" }?.prescribedSets, 3)
         XCTAssertEqual(delivered.menus[5].first { $0.exerciseName == "V-Bar Pressdown" }?.prescribedSets, 3)
         XCTAssertEqual(delivered.menus[5].first { $0.exerciseName == "Cable Kickback" }?.prescribedSets, 2)
@@ -208,6 +217,7 @@ final class OwnerPlanningReplayTests: XCTestCase {
         }
         let deliveredBaseline = coreResult.plan
         let unchangedMenus = snapshot(deliveredBaseline.menus)
+        let deliveredBeforeTrials = snapshot(delivered.menus)
         let rowTrials = rowingTrials(baseline: deliveredBaseline, intent: intent, analysis: analysis)
         XCTAssertLessThanOrEqual(rowTrials.count, 3)
         let rowBaseline = rowSummary(deliveredBaseline.menus, blueprint: deliveredBaseline.blueprint)
@@ -217,7 +227,7 @@ final class OwnerPlanningReplayTests: XCTestCase {
             XCTAssertFalse(rowTrials.isEmpty, "A vertical-heavy back plan must exercise at least one diagnostic proposal, including zero-row plans")
         }
         XCTAssertEqual(snapshot(deliveredBaseline.menus), unchangedMenus, "Diagnostic proposals never adopt into the baseline")
-        XCTAssertEqual(snapshot(delivered.menus), unchangedMenus)
+        XCTAssertEqual(snapshot(delivered.menus), deliveredBeforeTrials)
         let evidence = ReplayEvidence(analysis: analysis,
             initialBlueprint: BlueprintEvidence(initialBlueprint), blueprint: BlueprintEvidence(delivered.blueprint),
             baselineMenus: snapshot(original.menus), postPressdownMenus: snapshot(pressdownResult.plan.menus),
