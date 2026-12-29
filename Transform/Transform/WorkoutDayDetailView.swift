@@ -957,7 +957,9 @@ struct WorkoutDayDetailView: View {
         guard let log = SetLoggingService.previousLog(for: exercise, in: allPerformanceLogs) else {
             return .unrecorded
         }
-        return RecordedPrescription(sets: log.recordedPrescribedSets, repRange: log.recordedRepRange)
+        return RecordedPrescription(
+            sets: log.recordedPrescribedSets, repRange: log.recordedRepRange,
+            targetRIR: MesocyclePhase.isDeloadSession(workoutDayNumber: log.workoutDayNumber) ? nil : log.recordedTargetRIR)
     }
 
     /// Performance history sliced by canonical exercise key, built ONCE per render.
@@ -1004,6 +1006,8 @@ struct WorkoutDayDetailView: View {
 struct RecordedPrescription: Equatable {
     let sets: Int?
     let repRange: RepRange?
+    /// nil when not recorded, and for a deload session, whose easy sets were asked for.
+    var targetRIR: Int? = nil
 
     static let unrecorded = RecordedPrescription(sets: nil, repRange: nil)
 }
@@ -1464,6 +1468,7 @@ struct ExerciseCard: View {
             currentWeek: exercise.day?.weekNumber,
             sessionRatings: sessionRatingsSignal,
             prescribedSets: graded.prescribedSets,
+            targetRIR: sessionSetLogs.isEmpty ? previousPrescription.targetRIR : exercise.targetRIR,
             // Before the first set the cue is for today's session, not the one after it.
             isForToday: sessionSetLogs.isEmpty
         )
@@ -3586,6 +3591,7 @@ struct ProgressionSuggestion {
         currentWeek: Int? = nil,
         sessionRatings: WorkoutEffortGovernance.Signal = .neutral,
         prescribedSets: Int? = nil,
+        targetRIR: Int? = nil,
         isForToday: Bool = false
     ) -> ProgressionSuggestion? {
         let when = isForToday ? "today" : "next session"
@@ -3616,7 +3622,8 @@ struct ProgressionSuggestion {
             effortSignal: effortSignal,
             belowFloorStreak: belowFloorStreak,
             prescribedSets: prescribedSets,
-            exerciseName: exerciseName
+            exerciseName: exerciseName,
+            targetRIR: targetRIR
         ) else { return nil }
 
         let startingLoad = WorkoutProgressionEngine.startingLoad(for: decision, exerciseName: exerciseName)
@@ -3643,6 +3650,14 @@ struct ProgressionSuggestion {
         let setSlots = max(judgedSlots, decision.workingSetCount)
         switch decision.kind {
         case .addLoad:
+            if let easyLoad = decision.easySetsLoad {
+                return ProgressionSuggestion(
+                    icon: "arrow.up.circle.fill",
+                    text: "Too easy — every set \(atLoad) had plenty of reps left. Try \(formatWeight(easyLoad)) lb \(when)",
+                    color: TFColor.success,
+                    suggestedLoad: easyLoad
+                )
+            }
             if decision.workingSetCount > 0 && decision.ceilingSetCount < setSlots {
                 return ProgressionSuggestion(
                     icon: "arrow.up.circle.fill",

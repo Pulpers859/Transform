@@ -59,6 +59,9 @@ struct WorkoutProgressionDecision: Equatable {
     /// The reps earned more load, but the lightest step up is unusable (5 lb dumbbells to 10). The
     /// verdict is then not `.addLoad`: nothing downstream may tell the lifter to add weight.
     var isMaxedOut = false
+    /// The load to use when every set was logged as clearly too easy; may be more than one step
+    /// (`WorkoutProgressionEngine.loadAfterEasySets`). nil means the ordinary single step.
+    var easySetsLoad: Double? = nil
     let usedPerSetEvidence: Bool
     let effortSignal: WorkoutExerciseEffortSignal
 }
@@ -184,7 +187,8 @@ enum WorkoutProgressionEngine {
         effortSignal: WorkoutExerciseEffortSignal = .insufficientEvidence,
         belowFloorStreak: Int = 0,
         prescribedSets: Int? = nil,
-        exerciseName: String? = nil
+        exerciseName: String? = nil,
+        targetRIR: Int? = nil
     ) -> WorkoutProgressionDecision? {
         // Without a name the equipment step is unknown, so the range's own top is the goal.
         func repGoal(at weight: Double) -> Int {
@@ -219,9 +223,14 @@ enum WorkoutProgressionEngine {
             // owned, however many reps the lighter set got. Without this, 180 x 15 x 3 then
             // 175 x 4 earned "Try 185" while 180 x 15 x 3 then 180 x 10 held
             // (BackOffSetProgressionTests, ProgressionStressTests property 7).
+            let easySetsLoad = exerciseName.flatMap {
+                loadAfterEasySets(analysis, slots: slots, repRange: repRange, targetRIR: targetRIR, exerciseName: $0)
+            }
             let repKind: ClaudeService.ProgressionVerdictKind
             if let lowestJudgedReps, lowestJudgedReps < repRange.low {
                 repKind = .holdBelowRange
+            } else if easySetsLoad != nil {
+                repKind = .addLoad
             } else {
                 repKind = ceilingCount >= majority && workingCount >= slots ? .addLoad : .addRepsInRange
             }
@@ -258,6 +267,7 @@ enum WorkoutProgressionEngine {
                 lowestJudgedReps: lowestJudgedReps,
                 extendedRepGoal: goal > repRange.high ? goal : nil,
                 isMaxedOut: isMaxedOut,
+                easySetsLoad: kind == .addLoad ? easySetsLoad : nil,
                 usedPerSetEvidence: true,
                 effortSignal: effortSignal
             )
@@ -306,7 +316,8 @@ enum WorkoutProgressionEngine {
         effortSignal: WorkoutExerciseEffortSignal = .insufficientEvidence,
         belowFloorStreak: Int = 0,
         prescribedSets: Int? = nil,
-        exerciseName: String? = nil
+        exerciseName: String? = nil,
+        targetRIR: Int? = nil
     ) -> WorkoutProgressionDecision? {
         evaluate(
             analysis: WorkingSetAnalysis.analyze(latestSetLogs),
@@ -316,7 +327,8 @@ enum WorkoutProgressionEngine {
             effortSignal: effortSignal,
             belowFloorStreak: belowFloorStreak,
             prescribedSets: prescribedSets,
-            exerciseName: exerciseName
+            exerciseName: exerciseName,
+            targetRIR: targetRIR
         )
     }
 
@@ -583,6 +595,51 @@ enum WorkoutProgressionEngine {
         (nextStepFraction(from: weight, exerciseName: exerciseName) ?? 0) > unusableStepFraction + 0.0001
     }
 
+    // MARK: - Sets that were clearly too easy (PROG-004)
+
+    /// Reps left beyond this are counted as this many: guesses get worse far from failure.
+    static let mostCreditedRIR = 5.0
+    /// How far past the top of the range the WORST set could have gone at its target effort.
+    static let easySpareReps = 2.0
+    static let largestEasyJump = 0.10
+
+    /// The load after a session where every prescribed set was logged with plenty left, else nil.
+    ///
+    /// Beating the range with six reps left earned the same single step as beating it with one
+    /// (council review 2026-12-27). Exercise-evidence consult 2026-12-29, moderate confidence in the
+    /// direction, low in the numbers: ACSM 2009 advises 2-10% more once reps run 1-2 over target,
+    /// and Halperin 2022 found lifters guess about one rep too FEW left, the safe way round.
+    ///
+    /// Picks the heaviest reachable load, up to 10% more, at which Epley still predicts the middle
+    /// of the range at the target effort. May fire below the top of the range: 11 reps with 5 left
+    /// is not a reason to grind out one more rep. Off without a recorded target, on bodyweight
+    /// work, and where one step is over 10%, which `repGoalBeforeAddingLoad` owns.
+    /// Pinned by EasySetsTests.
+    static func loadAfterEasySets(_ analysis: WorkingSetAnalysis, slots: Int, repRange: RepRange,
+                                  targetRIR: Int?, exerciseName: String) -> Double? {
+        guard let targetRIR, let weight = analysis.workingWeight,
+              !isBodyweightEquivalent(weight), !isBodyweightBasedMovement(exerciseName),
+              analysis.workingSets.count >= max(1, slots) else { return nil }
+        let target = Double(targetRIR)
+        let couldHaveDone = analysis.workingSets.compactMap { set in
+            set.rir.map { Double(set.reps) + min($0, mostCreditedRIR) - target }
+        }
+        guard couldHaveDone.count == analysis.workingSets.count, let worst = couldHaveDone.min(),
+              worst >= Double(repRange.high) + easySpareReps else { return nil }
+        let step = nextLoad(from: weight, exerciseName: exerciseName)
+        guard step > weight, step <= weight * (1 + largestEasyJump) + 0.0001 else { return nil }
+        let middle = Double(repRange.low + repRange.high) / 2
+        let predicted = weight * (1 + (worst + target) / 30) / (1 + (middle + target) / 30)
+        let limit = min(predicted, weight * (1 + largestEasyJump)) + 0.0001
+        var load = step
+        var next = nextLoad(from: load, exerciseName: exerciseName)
+        while next > load, next <= limit {
+            load = next
+            next = nextLoad(from: load, exerciseName: exerciseName)
+        }
+        return load
+    }
+
     /// The load to put in the weight box for a session that has not started, when the verdict
     /// names one. nil means "last time's weight", which the caller already has. Without this the
     /// card said "Try 105 lb" above a box holding 100.
@@ -590,7 +647,7 @@ enum WorkoutProgressionEngine {
         guard !isBodyweightEquivalent(decision.workingWeight) else { return nil }
         switch decision.kind {
         case .addLoad:
-            return nextLoad(from: decision.workingWeight, exerciseName: exerciseName)
+            return decision.easySetsLoad ?? nextLoad(from: decision.workingWeight, exerciseName: exerciseName)
         case .reduceLoad:
             let reduced = reducedLoad(from: decision.workingWeight, exerciseName: exerciseName)
             return reduced < decision.workingWeight ? reduced : nil

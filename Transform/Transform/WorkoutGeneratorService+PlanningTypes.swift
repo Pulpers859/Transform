@@ -19,8 +19,8 @@ extension ClaudeService {
         let rationale: String
         let weeklyDayTarget: Int
         let weeklyExerciseTarget: Int
-        let weeklyDirectSetTarget: Double
-        let weeklyStimulusTarget: Double
+        var weeklyDirectSetTarget: Double
+        var weeklyStimulusTarget: Double
         let preferredStyles: [String]
         let preferredMovementPatterns: [String]
         let coverageKeywords: [String]

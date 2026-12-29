@@ -255,6 +255,8 @@ extension ClaudeService {
         return candidateStem == gripVariantStem(forExerciseName: otherName)
     }
 
+    static let chestPressPatterns: Set<String> = ["Incline Press", "Horizontal Press"]
+
     /// A single session gets at most 2 exercises of the same movement pattern. This is the
     /// selection-time guard against menus like four vertical pulls or three flat presses in
     /// one day — previously only penalized during fatigue trimming, never prevented.
@@ -266,6 +268,9 @@ extension ClaudeService {
     ///
     /// Grip variants of one movement are capped at ONE regardless of pattern budget — see
     /// `isGripVariantDuplicate`. Two of them are not two exercises.
+    ///
+    /// Chest presses are capped at THREE together (SEQ-003). Incline and flat presses are separate
+    /// patterns, so two of each made four presses in one session. Pinned by ChestPressCapTests.
     func dayPatternCapAllows(
         candidateName: String,
         candidateTarget: String,
@@ -291,10 +296,10 @@ extension ClaudeService {
         guard let pattern = menuMovementPattern(forExerciseName: candidateName, muscleTarget: candidateTarget) else {
             return true
         }
-        let matches = selected.filter {
-            menuMovementPattern(forExerciseName: $0.name, muscleTarget: $0.target) == pattern
-        }.count
-        return matches < 2
+        let selectedPatterns = selected.compactMap { menuMovementPattern(forExerciseName: $0.name, muscleTarget: $0.target) }
+        if Self.chestPressPatterns.contains(pattern),
+           selectedPatterns.filter({ Self.chestPressPatterns.contains($0) }).count >= 3 { return false }
+        return selectedPatterns.filter { $0 == pattern }.count < 2
     }
 
     func metadataFocusExerciseCatalog(for focusArea: String) -> [(name: String, target: String)] {

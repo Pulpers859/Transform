@@ -79,7 +79,7 @@ final class SessionRatingHoldTests: XCTestCase {
         XCTAssertEqual(WorkoutEffortGovernance.cardLine(for: .protectRecovery),
                        "Next week, your weight suggestions hold steady so you can recover.")
         XCTAssertEqual(WorkoutEffortGovernance.cardLine(for: .progressionHeadroom),
-                       "Good week — keep building reps at your current weights, then add weight once every set reaches the top of its range.")
+                       "Good week — keep building reps at your current weights, then add weight once every set reaches the top of its range. If a weight felt too easy, log the RIR on every set and the app can raise it faster.")
         XCTAssertNil(WorkoutEffortGovernance.cardLine(for: .neutral))
     }
 
@@ -202,7 +202,7 @@ final class SessionRatingHoldTests: XCTestCase {
     /// Pain of 0 to 2 reads exactly as before.
     func testOrdinaryWeeksReadAsBefore() {
         XCTAssertEqual(WorkoutEffortGovernance.cardLine(forWeek: week([0, 1, 0]), ratedWeek: 1, blockWeeks: 4),
-                       "Good week — keep building reps at your current weights, then add weight once every set reaches the top of its range.")
+                       "Good week — keep building reps at your current weights, then add weight once every set reaches the top of its range. If a weight felt too easy, log the RIR on every set and the app can raise it faster.")
         XCTAssertNil(WorkoutEffortGovernance.cardLine(forWeek: week([0, 1, 0]), ratedWeek: 3, blockWeeks: 4))
         XCTAssertNil(WorkoutEffortGovernance.cardLine(forWeek: week([2, 2, 2]), ratedWeek: 1, blockWeeks: 4))
     }

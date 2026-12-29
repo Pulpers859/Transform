@@ -157,6 +157,7 @@ extension ClaudeService {
                                      snapshots: [WorkoutPerformanceLogSnapshot],
                                      lookup: WorkoutProgressionLookup) -> WorkoutProgressionDecision? {
         let key = entry.key
+        let graded = snapshots.filter { !$0.setLogs.isEmpty }.max { $0.loggedAt < $1.loggedAt }
         let sets = WorkoutProgressionEngine.latestUsableSetLogs(for: key, from: snapshots)
         let streak = WorkingSetAnalysis.analyze(sets).workingWeight.map {
             WorkoutProgressionEngine.belowFloorStreak(
@@ -172,7 +173,9 @@ extension ClaudeService {
                 sessionRatings: lookup.sessionRatings),
             belowFloorStreak: streak,
             prescribedSets: lookup.prescribedSetsByKey[key],
-            exerciseName: entry.exerciseName
+            exerciseName: entry.exerciseName,
+            // Off for a deload session, as on the card.
+            targetRIR: graded.flatMap { MesocyclePhase.isDeloadSession(workoutDayNumber: $0.workoutDayNumber) ? nil : $0.prescribedTargetRIR }
         )
     }
 

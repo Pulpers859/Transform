@@ -199,7 +199,7 @@ enum WorkoutEffortGovernance {
         case .protectRecovery:
             return "Next week, your weight suggestions hold steady so you can recover."
         case .progressionHeadroom:
-            return "Good week — keep building reps at your current weights, then add weight once every set reaches the top of its range."
+            return "Good week — keep building reps at your current weights, then add weight once every set reaches the top of its range. If a weight felt too easy, log the RIR on every set and the app can raise it faster."
         case .neutral:
             return nil
         }
