@@ -2384,7 +2384,7 @@ extension ClaudeService {
     /// EvidenceProfile.md SEQ-003 [confidence: low-moderate]. At most three chest presses a day.
     ///
     /// Two of each movement pattern are allowed, and incline and flat presses are different
-    /// patterns, so a push day could carry four (owner's week, 2026-12-29). The smallest press
+    /// patterns, so a push day could carry four (owner's week, 2026-12-29). One press
     /// becomes a fly for the same primary muscle at the same sets, so no muscle's direct sets
     /// change. Done to the finished week on purpose: refusing the fourth press while exercises were
     /// still being chosen reshuffled a day that was already fine and cost it its lateral raise.
@@ -2402,10 +2402,11 @@ extension ClaudeService {
             let style = canonicalTrainingStyle(plan.blueprint.dayPlans[day].style)
             let presses = menus[day].indices.filter { Self.chestPressPatterns.contains(menus[day][$0].movementPattern) }
             guard presses.count > 3 else { continue }
-            // Fewest sets first; of equals, the one trained last.
-            let smallest = presses.sorted {
-                (menus[day][$0].prescribedSets, -$0) < (menus[day][$1].prescribedSets, -$1)
+            // One he did not train last week first, then fewest sets, then the one trained last.
+            func rank(_ slot: Int) -> (Int, Int, Int) {
+                (lastWeek.contains(key(menus[day][slot].exerciseName)) ? 1 : 0, menus[day][slot].prescribedSets, -slot)
             }
+            let smallest = presses.sorted { rank($0) < rank($1) }
             for slot in smallest.prefix(presses.count - 3) {
                 let press = menus[day][slot]
                 var others = menus[day].map { (name: $0.exerciseName, target: $0.muscleTarget) }

@@ -7,88 +7,149 @@ import Foundation
 /// past logs to be adjusted. Nothing here runs by itself: Settings lists the lifts and he picks which
 /// ones and the bar's weight.
 ///
-/// Every corrected record carries `addedBarLbs`, so a bar cannot be added twice, the change can be
-/// undone, and an older backup is still recognised as the same workout (`DataBackupManager`).
+/// Every changed record carries `addedBarLbs`: how far its weight is from what was first logged. That
+/// is what stops a bar being added twice and lets a backup recognise the same workout.
 /// Pinned by BarWeightCorrectionTests.
 @MainActor
 enum BarWeightCorrection {
-    enum State: Equatable {
-        /// Logged weights have not been corrected.
-        case platesOnly
-        /// Corrected, and nothing has been logged since, so it can be undone exactly.
-        case corrected(barLbs: Double)
-        /// Corrected, with newer sessions logged as totals. Nothing left to do.
-        case settled(barLbs: Double)
-    }
-
     struct Lift: Identifiable, Equatable {
         let key: String
         let name: String
         let sessions: Int
+        let firstLogged: Date?
+        let lastLogged: Date?
         let lastWeightLbs: Double
-        let state: State
+        /// The bar already added, or nil when this lift has not been corrected.
+        let barLbs: Double?
         var id: String { key }
     }
 
-    enum Failure: Error { case unreadableLog }
+    enum Failure: Error { case unreadableLog, changedSince }
 
-    /// A straight bar weighs 45 lb in almost every gym. EZ, trap and Smith bars vary too much to
-    /// switch on by default; their number is only a starting point.
-    static func usualBar(for name: String) -> (lbs: Double, isStandard: Bool) {
-        let lowered = name.lowercased()
-        if lowered.contains("smith") { return (20, false) }
-        if lowered.contains("ez") { return (20, false) }
-        if lowered.contains("trap") { return (55, false) }
-        return (45, true)
+    /// What a correction replaced, kept only while the screen is open. Undo puts the original text
+    /// and numbers back, and refuses if anything was logged or edited in between.
+    struct Change {
+        fileprivate struct LogState: Equatable {
+            let sets: String, warmups: String, weight: Double, marker: Double
+            @MainActor init(_ log: ExercisePerformanceLog) {
+                sets = log.setLogsJSON
+                warmups = log.warmupSetsJSON
+                weight = log.weightLbs
+                marker = log.addedBarLbs
+            }
+        }
+        fileprivate struct EntryState: Equatable {
+            let weight: Double, best: Double, marker: Double
+            @MainActor init(_ entry: ExerciseWeightEntry) {
+                weight = entry.weightLbs
+                best = entry.bestWeightLbs
+                marker = entry.addedBarLbs
+            }
+        }
+        fileprivate var logs: [(log: ExercisePerformanceLog, before: LogState, after: LogState)] = []
+        fileprivate var entries: [(entry: ExerciseWeightEntry, before: EntryState, after: EntryState)] = []
     }
 
-    private static func isWork(_ log: ExercisePerformanceLog) -> Bool {
+    /// A starting number only. Bars vary, EZ, trap and Smith bars most of all.
+    static func usualBar(for name: String) -> Double {
+        let lowered = name.lowercased()
+        if lowered.contains("smith") || lowered.contains("ez") { return 20 }
+        return lowered.contains("trap") ? 55 : 45
+    }
+
+    private static func hasAnySets(_ log: ExercisePerformanceLog) -> Bool {
         !log.setLogsJSON.isEmpty || !log.warmupSetsJSON.isEmpty || log.weightLbs > 0
     }
 
     static func lifts(logs: [ExercisePerformanceLog], entries: [ExerciseWeightEntry]) -> [Lift] {
-        let logsByKey = Dictionary(grouping: logs.filter { isWork($0) }, by: \.canonicalExerciseKey)
+        let logsByKey = Dictionary(grouping: logs.filter { hasAnySets($0) }, by: \.canonicalExerciseKey)
         let entryByKey = Dictionary(entries.map { ($0.canonicalExerciseKey, $0) }, uniquingKeysWith: { first, _ in first })
         return Set(logsByKey.keys).union(entryByKey.keys).compactMap { key -> Lift? in
-            let own = logsByKey[key] ?? []
-            guard let name = entryByKey[key]?.exerciseName ?? own.first?.exerciseName,
+            let own = (logsByKey[key] ?? []).sorted { $0.loggedAt < $1.loggedAt }
+            let entry = entryByKey[key]
+            guard let name = entry?.exerciseName ?? own.last?.exerciseName,
                   WorkoutProgressionEngine.isBarbellLift(name) else { return nil }
-            let bar = max(own.map(\.addedBarLbs).max() ?? 0, entryByKey[key]?.addedBarLbs ?? 0)
-            let state: State = bar <= 0 ? .platesOnly
-                : (own.allSatisfy { $0.addedBarLbs > 0 } ? .corrected(barLbs: bar) : .settled(barLbs: bar))
-            let last = entryByKey[key]?.weightLbs ?? own.max { $0.loggedAt < $1.loggedAt }?.weightLbs ?? 0
-            return Lift(key: key, name: name, sessions: own.count, lastWeightLbs: last, state: state)
+            let bar = max(own.map(\.addedBarLbs).max() ?? 0, entry?.addedBarLbs ?? 0)
+            return Lift(key: key, name: name, sessions: own.count,
+                        firstLogged: own.first?.loggedAt ?? entry?.loggedAt, lastLogged: own.last?.loggedAt ?? entry?.loggedAt,
+                        lastWeightLbs: entry?.weightLbs ?? own.last?.weightLbs ?? 0, barLbs: bar > 0 ? bar : nil)
         }.sorted { $0.name < $1.name }
     }
 
-    /// Adds `barLbs` to every set, warm-up, last and best weight of one lift. All or nothing: a log
-    /// whose sets cannot be read stops the change before anything is written.
-    static func add(_ barLbs: Double, toLift key: String, logs: [ExercisePerformanceLog], entries: [ExerciseWeightEntry]) throws {
-        let own = logs.filter { $0.canonicalExerciseKey == key && isWork($0) }
-        let summaries = entries.filter { $0.canonicalExerciseKey == key }
-        guard barLbs > 0, own.allSatisfy({ $0.addedBarLbs == 0 }), summaries.allSatisfy({ $0.addedBarLbs == 0 }) else { return }
-        try shift(own, by: barLbs, marker: barLbs)
-        for entry in summaries { shift(entry, by: barLbs, marker: barLbs) }
+    /// Adds each lift's bar to every set, warm-up, last and best weight. All or nothing across every
+    /// lift given: one log whose sets cannot be read stops it before anything is written. A lift
+    /// already corrected is skipped.
+    static func add(_ bars: [String: Double], logs: [ExercisePerformanceLog], entries: [ExerciseWeightEntry]) throws -> Change {
+        let corrected = Set(logs.filter { $0.addedBarLbs > 0 }.map(\.canonicalExerciseKey))
+            .union(entries.filter { $0.addedBarLbs > 0 }.map(\.canonicalExerciseKey))
+        func bar(_ key: String) -> Double? {
+            guard let bar = bars[key], bar > 0, !corrected.contains(key) else { return nil }
+            return bar
+        }
+        let ownLogs = logs.filter { bar($0.canonicalExerciseKey) != nil && hasAnySets($0) }
+        guard ownLogs.allSatisfy({ isReadable($0) }) else { throw Failure.unreadableLog }
+
+        var change = Change()
+        for log in ownLogs {
+            guard let bar = bar(log.canonicalExerciseKey) else { continue }
+            let before = Change.LogState(log)
+            shift(log, by: bar)
+            change.logs.append((log, before, Change.LogState(log)))
+        }
+        for entry in entries {
+            guard let bar = bar(entry.canonicalExerciseKey) else { continue }
+            let before = Change.EntryState(entry), hadBest = entry.hasBestRecord
+            entry.weightLbs += bar
+            if hadBest { entry.bestWeightLbs += bar }
+            entry.addedBarLbs += bar
+            change.entries.append((entry, before, Change.EntryState(entry)))
+        }
+        return change
     }
 
-    /// Takes the bar back off. Only for a lift with nothing logged since the correction.
-    static func undo(lift key: String, logs: [ExercisePerformanceLog], entries: [ExerciseWeightEntry]) throws {
-        let own = logs.filter { $0.canonicalExerciseKey == key && isWork($0) }
-        guard own.allSatisfy({ $0.addedBarLbs > 0 }) else { return }
-        for (bar, group) in Dictionary(grouping: own, by: \.addedBarLbs) { try shift(group, by: -bar, marker: 0) }
-        for entry in entries where entry.canonicalExerciseKey == key && entry.addedBarLbs > 0 {
-            shift(entry, by: -entry.addedBarLbs, marker: 0)
+    /// Puts back exactly what `add` replaced, or throws and changes nothing if any of it has moved.
+    static func undo(_ change: Change) throws {
+        guard change.logs.allSatisfy({ Change.LogState($0.log) == $0.after }),
+              change.entries.allSatisfy({ Change.EntryState($0.entry) == $0.after }) else { throw Failure.changedSince }
+        for item in change.logs {
+            item.log.setLogsJSON = item.before.sets
+            item.log.warmupSetsJSON = item.before.warmups
+            item.log.weightLbs = item.before.weight
+            item.log.addedBarLbs = item.before.marker
+        }
+        for item in change.entries {
+            item.entry.weightLbs = item.before.weight
+            item.entry.bestWeightLbs = item.before.best
+            item.entry.addedBarLbs = item.before.marker
         }
     }
 
-    /// An older backup holds plates-only copies. A workout it brings back for a lift already
-    /// corrected on this phone gets the same bar.
-    static func correctRestored(_ log: ExercisePerformanceLog, barLbs: Double) {
-        guard barLbs > 0, log.addedBarLbs == 0, isWork(log) else { return }
-        try? shift([log], by: barLbs, marker: barLbs)
+    /// Brings a session from a backup to the way this phone counts the lift, so one lift never mixes
+    /// plates-only and total weights. `phoneBar`/`backupBar`: the bar added there, 0 when none.
+    ///
+    /// Sessions a corrected backup holds without a marker were logged as totals, so on a phone that
+    /// still counts plates only they lose the bar too, and the negative marker keeps the backup able
+    /// to recognise them.
+    static func matchPhone(_ log: ExercisePerformanceLog, phoneHasLift: Bool, phoneBar: Double, backupBar: Double) {
+        guard phoneHasLift, hasAnySets(log), isReadable(log) else { return }
+        let change: Double
+        if phoneBar > 0 {
+            // Unmarked here means a total when the backup was corrected, plates only when it was not.
+            change = log.addedBarLbs > 0 ? phoneBar - log.addedBarLbs : (backupBar > 0 ? 0 : phoneBar)
+        } else {
+            change = -backupBar
+        }
+        if change != 0 { shift(log, by: change) }
     }
 
-    private static func shift(_ logs: [ExercisePerformanceLog], by change: Double, marker: Double) throws {
+    /// `decodedSetLogs` returns [] for text it cannot read, and writing that back would erase the
+    /// workout.
+    private static func isReadable(_ log: ExercisePerformanceLog) -> Bool {
+        (log.setLogsJSON.isEmpty || !log.decodedSetLogs.isEmpty)
+            && (log.warmupSetsJSON.isEmpty || !log.decodedWarmupSets.isEmpty)
+    }
+
+    private static func shift(_ log: ExercisePerformanceLog, by change: Double) {
         func moved(_ sets: [SetLogEntry]) -> [SetLogEntry] {
             sets.map { set in
                 var copy = set
@@ -96,23 +157,11 @@ enum BarWeightCorrection {
                 return copy
             }
         }
-        // `decodedSetLogs` returns [] for text it cannot read, and writing that back would erase the
-        // workout. Read everything before changing anything.
-        let read = logs.map { (log: $0, sets: $0.decodedSetLogs, warmups: $0.decodedWarmupSets) }
-        guard read.allSatisfy({ ($0.log.setLogsJSON.isEmpty || !$0.sets.isEmpty)
-            && ($0.log.warmupSetsJSON.isEmpty || !$0.warmups.isEmpty) }) else { throw Failure.unreadableLog }
-        for item in read {
-            if !item.sets.isEmpty { item.log.setLogsJSON = ExercisePerformanceLog.encodeSetLogs(moved(item.sets)) }
-            if !item.warmups.isEmpty { item.log.warmupSetsJSON = ExercisePerformanceLog.encodeSetLogs(moved(item.warmups)) }
-            item.log.weightLbs = max(0, item.log.weightLbs + change)
-            item.log.addedBarLbs = marker
-        }
-    }
-
-    private static func shift(_ entry: ExerciseWeightEntry, by change: Double, marker: Double) {
-        let hadBest = entry.hasBestRecord
-        entry.weightLbs = max(0, entry.weightLbs + change)
-        if hadBest { entry.bestWeightLbs = max(0, entry.bestWeightLbs + change) }
-        entry.addedBarLbs = marker
+        let sets = log.decodedSetLogs, warmups = log.decodedWarmupSets
+        // A row with only warm-ups keeps its 0: giving it a weight would make it a workout.
+        if !sets.isEmpty || log.weightLbs > 0 { log.weightLbs = max(0, log.weightLbs + change) }
+        if !sets.isEmpty { log.setLogsJSON = ExercisePerformanceLog.encodeSetLogs(moved(sets)) }
+        if !warmups.isEmpty { log.warmupSetsJSON = ExercisePerformanceLog.encodeSetLogs(moved(warmups)) }
+        log.addedBarLbs += change
     }
 }

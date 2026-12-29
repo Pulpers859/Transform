@@ -607,7 +607,7 @@ nonisolated struct ExercisePerformanceLogSnapshot: Codable {
             bestLoggedAt: entry.bestLoggedAt ?? entry.loggedAt,
             bestRepsCompleted: entry.bestRepsCompleted ?? entry.repsCompleted,
             bestNotes: entry.hasBestRecord ? entry.bestNotes : entry.notes,
-            addedBarLbs: entry.addedBarLbs > 0 ? entry.addedBarLbs : nil
+            addedBarLbs: entry.addedBarLbs != 0 ? entry.addedBarLbs : nil
         )
     }
 
@@ -636,8 +636,7 @@ nonisolated struct ExercisePerformanceLogSnapshot: Codable {
         // One side corrected for the bar and the other not: bring the backup's numbers to this
         // phone's side first, or an older backup would put plates-only weights back
         // (`BarWeightCorrection`).
-        let backupBar = addedBarLbs ?? 0
-        let bar = entry.addedBarLbs > 0 && backupBar > 0 ? 0 : entry.addedBarLbs - backupBar
+        let bar = entry.addedBarLbs - (addedBarLbs ?? 0)
         let incomingLast = ExerciseWeightEntry(
             loggedAt: loggedAt,
             exerciseName: exerciseName,
@@ -701,7 +700,7 @@ nonisolated struct ExercisePerformanceLogSnapshot: Codable {
             prescribedReps: entry.prescribedReps.isEmpty ? nil : entry.prescribedReps,
             prescribedTargetRIR: entry.recordedTargetRIR,
             warmupSetsJSON: entry.warmupSetsJSON.isEmpty ? nil : entry.warmupSetsJSON,
-            addedBarLbs: entry.addedBarLbs > 0 ? entry.addedBarLbs : nil
+            addedBarLbs: entry.addedBarLbs != 0 ? entry.addedBarLbs : nil
         )
     }
 
@@ -843,6 +842,15 @@ final class DataBackupManager {
             return nil
         }
         return document.data
+    }
+
+    /// A full copy kept apart from the three rotating automatic backups, for a change that rewrites
+    /// logged weights. Throws when it cannot be written, so the caller can stop.
+    func writeSafetyCopy(using modelContext: ModelContext, named name: String) throws {
+        let data = try exportDocument(using: modelContext).data
+        let stamp = Int(Date().timeIntervalSince1970)
+        let url = automaticBackupURL(slot: 0).deletingLastPathComponent().appendingPathComponent("\(name)-\(stamp).json")
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
     }
 
     func writeAutomaticBackup(using modelContext: ModelContext) {
@@ -1185,19 +1193,20 @@ final class DataBackupManager {
             exerciseWeightKeys.insert(key)
         }
 
-        // A lift corrected on this phone but not in the backup: its older sessions come back as
-        // plates only and get the same bar.
-        let barOnThisPhone = Dictionary(existingExercisePerformanceLogs.filter { $0.addedBarLbs > 0 }
-            .map { ($0.canonicalExerciseKey, $0.addedBarLbs) }, uniquingKeysWith: { first, _ in first })
-        let correctedInBackup = Set((payload.exercisePerformanceLogs ?? []).filter { ($0.addedBarLbs ?? 0) > 0 }
-            .map(\.resolvedCanonicalKey))
+        // One lift must not end up with plates-only and total weights side by side
+        // (`BarWeightCorrection.matchPhone`).
+        let liftsOnPhone = Set(existingExercisePerformanceLogs.map(\.canonicalExerciseKey))
+        let phoneBars = Dictionary(existingExercisePerformanceLogs.map { ($0.canonicalExerciseKey, $0.addedBarLbs) },
+                                   uniquingKeysWith: { max($0, $1) })
+        let backupBars = Dictionary((payload.exercisePerformanceLogs ?? []).map { ($0.resolvedCanonicalKey, $0.addedBarLbs ?? 0) },
+                                    uniquingKeysWith: { max($0, $1) })
         for item in payload.exercisePerformanceLogs ?? [] {
             let key = item.dedupeKey
             guard !exercisePerformanceLogKeys.contains(key) else { continue }
             let log = item.makeModel()
-            if !correctedInBackup.contains(log.canonicalExerciseKey), let bar = barOnThisPhone[log.canonicalExerciseKey] {
-                BarWeightCorrection.correctRestored(log, barLbs: bar)
-            }
+            BarWeightCorrection.matchPhone(
+                log, phoneHasLift: liftsOnPhone.contains(log.canonicalExerciseKey),
+                phoneBar: max(0, phoneBars[log.canonicalExerciseKey] ?? 0), backupBar: max(0, backupBars[log.canonicalExerciseKey] ?? 0))
             modelContext.insert(log)
             exercisePerformanceLogKeys.insert(key)
         }

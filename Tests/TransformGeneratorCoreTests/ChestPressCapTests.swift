@@ -36,7 +36,18 @@ final class ChestPressCapTests: XCTestCase {
         let fly = try XCTUnwrap(changed.first?.1)
         XCTAssertEqual(fly.movementPattern, "Fly")
         XCTAssertEqual(service.exerciseMetadata(forExerciseName: fly.exerciseName, muscleTarget: "Chest").primaryAreas, ["Chest"])
-        // Same fly next week, and never one the lifter leaves out.
+        // The same fly next week, a press he did not do last week goes first, and never a lift left out.
+        func lastWeek(_ names: [String]) -> [WorkoutDayResponse] {
+            [WorkoutDayResponse(dayNumber: 4, dayName: "Push", muscleGroups: "", isRestDay: false, notes: "", exercises: names.map {
+                WorkoutExerciseResponse(exerciseName: $0, sets: 2, reps: "8-12", tempo: "", restSeconds: 90, notes: "", muscleTarget: "Chest")
+            })]
+        }
+        let again = service.limitingChestPresses(before, previousWeekDays: lastWeek(["Pec Deck"]), excluding: [])
+        XCTAssertTrue(again.menus.joined().contains { $0.exerciseName == "Pec Deck" })
+        let kept = service.limitingChestPresses(before, previousWeekDays: lastWeek(
+            ["Incline Dumbbell Press", "Machine Chest Press", "Dumbbell Bench Press"]), excluding: [])
+        XCTAssertFalse(kept.menus.joined().contains { $0.exerciseName == "Incline Barbell Press" })
+        XCTAssertTrue(kept.menus.joined().contains { $0.exerciseName == "Dumbbell Bench Press" })
         let excluded = service.limitingChestPresses(before, previousWeekDays: [],
                                                     excluding: [ExerciseWeightEntry.canonicalLookupKey(fly.exerciseName)])
         XCTAssertFalse(excluded.menus.joined().contains { $0.exerciseName == fly.exerciseName })
