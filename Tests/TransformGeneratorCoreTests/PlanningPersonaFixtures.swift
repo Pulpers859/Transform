@@ -12,6 +12,13 @@ enum PlanningPersonaFixtures {
         /// Switched off under the pain note in Settings.
         var leftOut: [String] = []
         var writtenInjuryNotes = ""
+        var profile = Profile()
+    }
+
+    /// What a person fills in under Settings, in the words the app's own menus store.
+    struct Profile {
+        var age = "", sex = "", trainingFrequency = "", trainingAge = "", equipmentAccess = ""
+        var averageSleep = "", primaryGoal = "", lifestyleConstraints = ""
     }
 
     /// The five shapes `UserJourneySimulationTests` runs, plus the owner's.
@@ -32,10 +39,13 @@ enum PlanningPersonaFixtures {
             recoveryRiskAssessment: "", adherenceAssessment: "", analysisLimitations: "",
             inputContext: AnalysisInputContext(
                 profile: AnalysisProfileSnapshot(
-                    age: "", sex: "", build: "", height: "", currentWeight: "",
-                    occupation: "", trainingFrequency: "", trainingAge: "",
-                    equipmentAccess: "", averageSleep: "", painHistory: lifter.painHistory,
-                    activityLevel: "", primaryGoal: "", lifestyleConstraints: ""
+                    age: lifter.profile.age, sex: lifter.profile.sex, build: "", height: "", currentWeight: "",
+                    occupation: "", trainingFrequency: lifter.profile.trainingFrequency,
+                    trainingAge: lifter.profile.trainingAge, equipmentAccess: lifter.profile.equipmentAccess,
+                    averageSleep: lifter.profile.averageSleep, painHistory: lifter.painHistory,
+                    activityLevel: "", primaryGoal: lifter.profile.primaryGoal,
+                    lifestyleConstraints: lifter.profile.lifestyleConstraints,
+                    workoutGoalPolicy: WorkoutGoalPolicy.capture(primaryGoal: lifter.profile.primaryGoal)
                 ),
                 checkIn: nil,
                 progress: nil

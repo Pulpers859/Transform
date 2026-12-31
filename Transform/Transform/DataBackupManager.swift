@@ -845,15 +845,6 @@ final class DataBackupManager {
         return document.data
     }
 
-    /// A full copy kept apart from the three rotating automatic backups, for a change that rewrites
-    /// logged weights. Throws when it cannot be written, so the caller can stop.
-    func writeSafetyCopy(using modelContext: ModelContext, named name: String) throws {
-        let data = try exportDocument(using: modelContext).data
-        let stamp = Int(Date().timeIntervalSince1970)
-        let url = automaticBackupURL(slot: 0).deletingLastPathComponent().appendingPathComponent("\(name)-\(stamp).json")
-        try data.write(to: url, options: [.atomic, .completeFileProtection])
-    }
-
     func writeAutomaticBackup(using modelContext: ModelContext) {
         pendingAutomaticBackupTask?.cancel()
         pendingAutomaticBackupTask = nil
