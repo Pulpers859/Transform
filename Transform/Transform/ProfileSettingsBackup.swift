@@ -172,6 +172,7 @@ nonisolated struct ProfileSettingsSnapshot: Codable {
         if let v = nutritionShiftWorkMode { d.set(v, forKey: AppSettingsKeys.nutritionShiftWorkMode) }
         if let v = bodyWeightGoalSetAt { d.set(v, forKey: AppSettingsKeys.bodyWeightGoalSetAt) }
         if let v = leftOutLifts { d.set(v, forKey: AppSettingsKeys.leftOutLifts) }
+        AppSettingsStore.keepLegacyTargets(in: d)
     }
 
     // MARK: - Settings the app stores as text

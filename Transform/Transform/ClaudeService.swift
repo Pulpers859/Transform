@@ -179,7 +179,7 @@ class ClaudeService {
         - Volume recs should reference MEV/MAV ranges where relevant
         - Diet recs must be specific to this user's stated goal and lifestyle constraints — not generic
         - Include concrete daily macro targets tailored to this client
-        - macroTargets must include a macroRationale explaining which inputs controlled the target (weight trend, goal rate, recovery constraints, adherence level, training demand, shift-work schedule). If the data is insufficient to set confident targets, say so.
+        - macroTargets must include a macroRationale explaining which inputs controlled the target (weight trend, goal rate, recovery constraints, adherence level, training demand, stated work and sleep schedule). If the data is insufficient to set confident targets, say so.
         - macroTargets must be arithmetically self-consistent: proteinG×4 + carbsG×4 + fatG×9 must land within ~5% of the calories value. Anchor calories to the client's logged bodyweight, weekly weight trend, and stated goal rate — not to the visual body-fat estimate alone.
         - Reconcile your visual impressions against the objective data provided (logged weekly bodyweight trend, circumference-measurement changes, and logged performance). Where the photos suggest a change the logged trend or measurements contradict, say so explicitly rather than asserting the visual read as fact.
         - Identify the #1 highest-leverage change for visible transformation

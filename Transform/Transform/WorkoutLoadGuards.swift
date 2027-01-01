@@ -71,9 +71,15 @@ enum TrainingBreak {
         return load
     }
 
+    /// True both on the first day back and weeks later, when a lift comes round again.
+    private static func opening(_ advice: Advice) -> String {
+        advice.stoppedTraining
+            ? "You had \(advice.weeks) weeks without logged training since you last did this."
+            : "Last done \(advice.weeks) weeks ago."
+    }
+
     static func cue(_ advice: Advice, weight: Double, load: Double?) -> String {
-        let lead = advice.stoppedTraining
-            ? "\(advice.weeks) weeks without logged training." : "Last done \(advice.weeks) weeks ago."
+        let lead = opening(advice)
         if WorkoutProgressionEngine.isBodyweightEquivalent(weight) {
             return advice.cut == 0 ? "\(lead) Match last time before making it harder"
                 : "\(lead) Do fewer reps than last time and stop 3 to 4 short of your limit"
@@ -85,8 +91,7 @@ enum TrainingBreak {
 
     /// On an assistance machine, lighter means MORE help.
     static func assistedCue(_ advice: Advice, assistLbs: Double) -> String {
-        let lead = advice.stoppedTraining
-            ? "\(advice.weeks) weeks without logged training." : "Last done \(advice.weeks) weeks ago."
+        let lead = opening(advice)
         return advice.cut == 0
             ? "\(lead) Start at \(formatWeight(assistLbs)) lb assistance again before using less"
             : "\(lead) Use a bit more help than \(formatWeight(assistLbs)) lb and stop 3 to 4 reps short of your limit"
@@ -101,8 +106,10 @@ extension WorkoutProgressionEngine {
     /// weight or a heavier one ever reached the bottom of the range, when the best set missed by only
     /// one rep, and when an old log has no sets to check.
     ///
-    /// A lighter weight that did reach the range, today or before, is used as it stands. Otherwise the
-    /// number comes from the best set (`WorkoutLoadTranslation`), at most 30% down.
+    /// A lighter weight that landed inside the range today is used as it stands. One done for the top of
+    /// the range or more was easy, so it is only a minimum (185 x 4, then 95 x 20, does not mean 95).
+    /// Otherwise the number comes from the best set (`WorkoutLoadTranslation`), at most 30% down or one
+    /// equipment step, and never under a weight that reached the range before.
     static func loadAfterFarMiss(_ analysis: WorkingSetAnalysis, history: [WorkoutPerformanceLogSnapshot],
                                  repRange: RepRange, prescribedSets: Int?, targetRIR: Int?,
                                  exerciseName: String) -> Double? {
@@ -111,8 +118,9 @@ extension WorkoutProgressionEngine {
               let best = analysis.workingSets.max(by: { $0.reps < $1.reps }),
               best.reps <= repRange.low - 2 else { return nil }
         let tolerance = max(0.5, weight * 0.02)
-        var proven = analysis.backOffSets.filter { $0.reps >= repRange.low }.map(\.weightLbs).max() ?? 0
-        let correctedToday = proven > 0
+        let lighter = analysis.backOffSets.filter { $0.reps >= repRange.low }
+        var proven = lighter.map(\.weightLbs).max() ?? 0
+        let corrected = lighter.contains { $0.weightLbs == proven && $0.reps < repRange.high }
         for session in history {
             guard !session.setLogs.isEmpty else { return nil }
             for set in session.setLogs where set.assistLbs == nil && set.repsCompleted >= repRange.low {
@@ -120,7 +128,7 @@ extension WorkoutProgressionEngine {
                 proven = max(proven, set.weightLbs)
             }
         }
-        if correctedToday { return proven }
+        if corrected { return proven }
 
         let step = incrementLbs(forExerciseName: exerciseName)
         guard let estimate = WorkoutLoadTranslation.translate(
@@ -128,17 +136,19 @@ extension WorkoutProgressionEngine {
             target: .init(sets: prescribedSets ?? max(1, analysis.workingSets.count), repFloor: repRange.low,
                           targetRIR: Double(targetRIR ?? 2)),
             incrementLbs: step) else { return nil }
-        let lowest = (weight * 0.7 / step - 0.0001).rounded(.up) * step
+        let lowest = min((weight * 0.7 / step - 0.0001).rounded(.up) * step, reducedLoad(from: weight, exerciseName: exerciseName))
         let load = max(estimate.recommendedLoadLbs, lowest, proven)
         return load < weight - 0.001 ? load : nil
     }
 
-    /// How many sessions in a row at this weight brought no new reps, counting the best one; nil under 5.
+    /// How many sessions have passed at this weight without beating an earlier one; nil under 4, because
+    /// reps swing by about one a set from week to week.
     ///
-    /// Four sessions that fail to beat an earlier one, because reps swing by about one a set from week
-    /// to week. Reps are added over the same number of sets, plus reps in reserve when every set has
-    /// them, so the same reps with more left counts as progress. Blocks do not end the run (deload
-    /// sessions are already out of the history); another weight, another rep range or 8 weeks away do.
+    /// Reps are added over the newest session's set count, plus reps in reserve when every set has them,
+    /// so the same reps with more left counts as progress. Sessions with fewer sets are passed over: one
+    /// stopped early would leave only first sets to compare. Blocks do not end the run (deload sessions
+    /// are already out of the history). Any other weight does, so that the app's own 250 to 255 step is
+    /// progress, and so do another rep range, an assisted session, and 3 weeks away.
     static func sessionsWithoutProgress(_ history: [WorkoutPerformanceLogSnapshot], workingWeight: Double,
                                         repRange: RepRange) -> Int? {
         var run: [[WorkingSetAnalysis.AnalyzedSet]] = []
@@ -146,13 +156,14 @@ extension WorkoutProgressionEngine {
         for session in history.sorted(by: { $0.loggedAt > $1.loggedAt }) where !session.setLogs.isEmpty {
             let analysis = WorkingSetAnalysis.analyze(session.setLogs)
             guard let weight = analysis.workingWeight, !analysis.workingSets.isEmpty,
-                  abs(weight - workingWeight) <= max(0.5, workingWeight * 0.02),
+                  abs(weight - workingWeight) <= 0.5, session.setLogs.allSatisfy({ $0.assistLbs == nil }),
                   (RepRange.parse(session.prescribedReps) ?? repRange) == repRange,
-                  newer.map({ $0.timeIntervalSince(session.loggedAt) < 56 * 86_400 }) ?? true else { break }
-            run.append(analysis.workingSets.sorted { $0.setNumber < $1.setNumber })
+                  newer.map({ $0.timeIntervalSince(session.loggedAt) < 21 * 86_400 }) ?? true else { break }
             newer = session.loggedAt
+            if let newest = run.first, analysis.workingSets.count < newest.count { continue }
+            run.append(analysis.workingSets.sorted { $0.setNumber < $1.setNumber })
         }
-        guard run.count >= 5, let count = run.map(\.count).min() else { return nil }
+        guard run.count >= 5, let count = run.first?.count else { return nil }
         let compared = run.map { $0.prefix(count) }
         let usesEffort = compared.allSatisfy { $0.allSatisfy { $0.rir != nil } }
         let scores = compared.map { sets in
@@ -160,14 +171,14 @@ extension WorkoutProgressionEngine {
         }
         guard let best = scores.max(), let bestSession = scores.lastIndex(where: { $0 >= best - 0.001 }),
               bestSession >= 4 else { return nil }
-        return bestSession + 1
+        return bestSession
     }
 
     static func plateauCue(sessions: Int, weight: Double, isLosingFat: Bool) -> String {
         let at = isBodyweightEquivalent(weight) ? "at bodyweight" : "at \(formatWeight(weight)) lb"
-        if isLosingFat { return "No new reps in \(sessions) sessions \(at). Holding steady while losing fat is a good result" }
+        if isLosingFat { return "No new reps in the last \(sessions) sessions \(at). Holding steady while losing fat is a good result" }
         return sessions < 8
-            ? "No new reps in \(sessions) sessions \(at). Rest a minute longer and push the last set until only 1 rep is left"
-            : "No new reps in \(sessions) sessions \(at). Time for a change: try a similar lift with Options, Replace exercise"
+            ? "No new reps in the last \(sessions) sessions \(at). Rest a minute longer and push the last set until only 1 rep is left"
+            : "No new reps in the last \(sessions) sessions \(at). Time for a change: try a similar lift with Options, Replace exercise"
     }
 }

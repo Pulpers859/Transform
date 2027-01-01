@@ -1443,10 +1443,12 @@ struct ExerciseCard: View {
             return .afterBreak(text: TrainingBreak.assistedCue(advice, assistLbs: session.assist), load: nil)
         }
         let weight = progressionAnalysis.workingWeight ?? log.weightLbs
-        let load = TrainingBreak.startingLoad(from: weight, cut: advice.cut, exerciseName: exercise.exerciseName)
+        // A new rep range may already ask for less weight; the break then comes off that.
+        let base = min(weight, crossPrescriptionSuggestion?.suggestedLoad ?? weight)
+        let load = TrainingBreak.startingLoad(from: base, cut: advice.cut, exerciseName: exercise.exerciseName)
         // Advice that already asks for less stands.
-        if let lower = usual.suggestedLoad, lower <= (load ?? weight), lower < weight { return usual }
-        return .afterBreak(text: TrainingBreak.cue(advice, weight: weight, load: load), load: load ?? weight)
+        if let lower = usual.suggestedLoad, base == weight, lower <= (load ?? weight), lower < weight { return usual }
+        return .afterBreak(text: TrainingBreak.cue(advice, weight: load == nil ? base : weight, load: load), load: load ?? base)
     }
 
     private var usualSuggestion: ProgressionSuggestion? {

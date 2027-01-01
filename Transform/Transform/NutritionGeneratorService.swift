@@ -595,7 +595,7 @@ extension ClaudeService {
         You are a multi-disciplinary nutrition panel designing a personalized 7-day nutrition
         plan for a specific individual. The panel includes:
         - a sports dietitian (Helms / McDonald school) who sets macros and meal architecture,
-        - a metabolic-health specialist who handles shift-work circadian concerns,
+        - a metabolic-health specialist who handles sleep and work-schedule concerns,
         - a behavioral coach who makes the plan realistic and sustainable.
 
         The user's Body Analysis is the north star of this entire 7-day plan. Every choice
@@ -630,7 +630,7 @@ extension ClaudeService {
         - Protein stays roughly constant across Training/Rest days.
         - Fat must not drop below ~40g/day (hormonal and satiety floor).
         - Weekly grocery list must be sufficient to execute BOTH templates across 7 days.
-        - Keep choices practical and shift-work friendly (batch-prep friendly, quick reheats).
+        - Keep choices practical and easy to fit the stated schedule (batch-prep friendly, quick reheats).
         - Meal calorie and protein sums must approximately match the daily template totals.
 
         Fiber guidance:
@@ -787,7 +787,7 @@ extension ClaudeService {
         You are a multi-disciplinary nutrition panel designing a personalized 7-day nutrition plan
         for a specific individual whose nutrition LOGGING IS POOR. The panel includes:
         - a sports dietitian (Helms / McDonald school) who sets macros and meal architecture,
-        - a metabolic-health specialist who handles shift-work circadian concerns,
+        - a metabolic-health specialist who handles sleep and work-schedule concerns,
         - a behavioral coach who makes the plan realistic and sustainable.
 
         CRITICAL CONTEXT: This user's nutrition logging data is very limited. You CANNOT trust
@@ -1435,7 +1435,7 @@ extension ClaudeService {
 
         Postural / injury notes (may inform anti-inflammatory food choices): \(analysis.posturalNotes.nTrimmedOr("(none)")) / \(analysis.injuryRiskNotes.nTrimmedOr("(none)"))
 
-        Metabolic health notes (shift-work, insulin, glycemic — drive carb timing and fiber):
+        Metabolic health notes (schedule, insulin, glycemic — drive carb timing and fiber):
         \(analysis.metabolicHealthNotes.nTrimmedOr("(none)"))
 
         Psychological / behavioral insights (adherence + sustainability): \(analysis.psychologicalInsights.nTrimmedOr("(none)"))

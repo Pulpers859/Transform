@@ -64,7 +64,7 @@ final class LoadGuardTests: XCTestCase {
     func testTheSentences() {
         let five = TrainingBreak.Advice(weeks: 5, stoppedTraining: true, cut: 0.05)
         XCTAssertEqual(TrainingBreak.cue(five, weight: 185, load: 175),
-                       "5 weeks without logged training. Start at 175 lb instead of 185 and stop 3 to 4 reps short of your limit")
+                       "You had 5 weeks without logged training since you last did this. Start at 175 lb instead of 185 and stop 3 to 4 reps short of your limit")
         XCTAssertTrue(TrainingBreak.cue(five, weight: 15, load: nil).contains("Keep 15 lb but"))
         XCTAssertTrue(TrainingBreak.cue(five, weight: 0, load: nil).contains("fewer reps"))
         XCTAssertEqual(TrainingBreak.cue(.init(weeks: 9, stoppedTraining: false, cut: 0), weight: 185, load: nil),
@@ -92,6 +92,10 @@ final class LoadGuardTests: XCTestCase {
 
     func testAWeightThatAlreadyWorkedIsUsed() {
         XCTAssertEqual(afterMiss([(95, 3, nil), (75, 8, nil), (75, 8, nil)]), 75)
+        XCTAssertEqual(afterMiss([(185, 4, nil), (185, 3, nil), (95, 20, nil)]), 155, "an easy extra set is not the new weight")
+        XCTAssertEqual(afterMiss([(225, 1, nil), (185, 10, nil), (185, 10, nil)]), 185)
+        XCTAssertEqual(afterMiss([(15, 5, nil)], name: "Dumbbell Lateral Raise", in: RepRange(low: 12, high: 15)), 10,
+                       "one step down is always allowed")
         XCTAssertEqual(afterMiss([(95, 4, nil)], before: [session([(85, 8, 2)], daysAgo: 7)]), 85, "not below a proven weight")
     }
 
@@ -126,15 +130,15 @@ final class LoadGuardTests: XCTestCase {
 
     func testFourSessionsWithoutANewRepAreFlagged() {
         XCTAssertNil(flat(total([8, 8, 8, 8])))
-        XCTAssertEqual(flat(total([8, 8, 8, 8, 8])), 5)
-        XCTAssertEqual(flat(total([7, 8, 7, 8, 8, 7])), 5, "counted from the best session")
+        XCTAssertEqual(flat(total([8, 8, 8, 8, 8])), 4)
+        XCTAssertEqual(flat(total([7, 8, 7, 8, 8, 7])), 4, "counted from the best session")
         XCTAssertNil(flat(total([9, 8, 8, 8, 8])), "a new rep this week is progress")
         XCTAssertNil(flat(total([8, 8, 9, 8, 8, 8])))
     }
 
     func testMoreRepsLeftIsProgressWhenEverySetHasIt() {
         XCTAssertNil(flat(total([8, 8, 8, 8, 8], rir: [3, 2, 2, 1, 1])))
-        XCTAssertEqual(flat(total([8, 8, 8, 8, 8], rir: [3, 2, nil, 1, 1])), 5, "one gap and effort is not compared")
+        XCTAssertEqual(flat(total([8, 8, 8, 8, 8], rir: [3, 2, nil, 1, 1])), 4, "one gap and effort is not compared")
     }
 
     func testAnotherWeightRangeOrALongGapEndsTheRun() {
@@ -142,6 +146,44 @@ final class LoadGuardTests: XCTestCase {
         XCTAssertNil(flat(total([8, 8, 8, 8, 8]), reps: "8-12"))
         let gap = [0, 7, 14, 90, 97].map { session([(185, 8, nil)], daysAgo: $0) }
         XCTAssertNil(WorkoutProgressionEngine.sessionsWithoutProgress(gap, workingWeight: 185, repRange: range))
+    }
+
+    /// The independent audit's four ways a lifter who was progressing got told they were not.
+    func testProgressIsNeverCalledAPlateau() {
+        func sessions(_ oldestFirst: [(Double, [Int])]) -> [WorkoutPerformanceLogSnapshot] {
+            oldestFirst.reversed().enumerated().map { week, entry in
+                session(entry.1.map { (entry.0, $0, nil) }, daysAgo: week * 7)
+            }
+        }
+        func count(_ history: [WorkoutPerformanceLogSnapshot], _ weight: Double) -> Int? {
+            WorkoutProgressionEngine.sessionsWithoutProgress(history, workingWeight: weight, repRange: range)
+        }
+        XCTAssertNil(count(sessions([(250, [10, 10, 10]), (255, [8, 7, 7]), (255, [8, 8, 8]), (255, [9, 9, 8]), (255, [10, 9, 9])]), 255))
+        XCTAssertNil(count(sessions([(185, [8]), (185, [8, 6, 6]), (185, [8, 7, 6]), (185, [8, 7, 7]), (185, [8, 8, 7])]), 185))
+
+        let pullUps = sessions([(0, [10, 9, 9]), (0, [6, 6, 6]), (0, [7, 6, 6]), (0, [7, 7, 7]), (0, [8, 8, 7])])
+        XCTAssertEqual(count(pullUps, 0), 4, "Premise: read as bodyweight, the assisted day looks better")
+        let helped = pullUps[4].setLogs.map {
+            SetLogEntry(setNumber: $0.setNumber, weightLbs: 0, repsCompleted: $0.repsCompleted, assistLbs: 40)
+        }
+        let assisted = WorkoutPerformanceLogSnapshot(
+            canonicalExerciseKey: pullUps[4].canonicalExerciseKey, loggedAt: pullUps[4].loggedAt, setLogs: helped)
+        XCTAssertNil(count(Array(pullUps.prefix(4)) + [assisted], 0))
+
+        let comeback = [0, 7, 42, 49, 56].map { days in session([(185, days < 42 ? 7 : 10, nil)], daysAgo: days) }
+        XCTAssertNil(count(comeback, 185), "fewer reps after a break are what the app asked for")
+    }
+
+    /// A year of adding one rep a week, moving up 5 lb at the top of the range, never hears it.
+    func testAYearOfSteadyProgressIsNeverFlagged() {
+        var weight = 185.0, reps = 6
+        var history: [WorkoutPerformanceLogSnapshot] = []
+        for week in 0..<52 {
+            history.append(session([(weight, reps, nil), (weight, reps, nil)], daysAgo: (52 - week) * 7))
+            XCTAssertNil(WorkoutProgressionEngine.sessionsWithoutProgress(history, workingWeight: weight, repRange: range), "week \(week)")
+            if reps == 10 { weight += 5; reps = 6 } else { reps += 1 }
+        }
+        XCTAssertGreaterThan(weight, 225, "Premise: the year covers several weights")
     }
 
     func testThePlateauSentenceFitsTheGoal() {

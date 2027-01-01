@@ -534,6 +534,8 @@ enum TrainingPhase {
     case cutting
     case maintaining
     case gaining
+    /// No goal weight set, so no change is called good or bad.
+    case noGoal
 
     /// Deadband around the goal treated as maintenance so day-to-day noise near
     /// goal weight doesn't flip the dashboard between cut and gain semantics.
@@ -543,7 +545,8 @@ enum TrainingPhase {
         currentTrendWeightLbs: Double?,
         goalWeightLbs: Double? = Config.bodyWeightGoalLbs
     ) -> TrainingPhase {
-        guard let current = currentTrendWeightLbs, let goalWeightLbs else { return .maintaining }
+        guard let goalWeightLbs else { return .noGoal }
+        guard let current = currentTrendWeightLbs else { return .maintaining }
         if goalWeightLbs < current - Self.maintenanceBandLbs { return .cutting }
         if goalWeightLbs > current + Self.maintenanceBandLbs { return .gaining }
         return .maintaining
@@ -558,6 +561,7 @@ enum TrainingPhase {
         case .cutting: return weeklyChangeLbs < 0
         case .gaining: return weeklyChangeLbs > 0
         case .maintaining: return abs(weeklyChangeLbs) < 0.75
+        case .noGoal: return nil
         }
     }
 
@@ -565,7 +569,7 @@ enum TrainingPhase {
     /// Over target while gaining is expected; under-eating is the miss there.
     func isCalorieAverageGood(average: Double, target: Double) -> Bool {
         switch self {
-        case .cutting, .maintaining: return average <= target
+        case .cutting, .maintaining, .noGoal: return average <= target
         case .gaining: return average >= target * 0.95
         }
     }
@@ -796,8 +800,8 @@ enum AppSettingsStore {
     /// Phones set up before 2027-01-01 never stored a target that was left alone; the screens showed
     /// the built-in numbers instead. Those numbers have changed, so write the old ones down once, or
     /// the goal weight and macros would move by themselves. The text age only exists on a phone that
-    /// was filled in that way (or restored from one). Pinned by NewUserProfileTests.
-    static func keepLegacyTargets(in defaults: UserDefaults) {
+    /// was filled in that way, or in a backup of one, so an import calls this too. Pinned by NewUserProfileTests.
+    nonisolated static func keepLegacyTargets(in defaults: UserDefaults) {
         guard defaults.object(forKey: AppSettingsKeys.analysisAge) != nil else { return }
         for (key, value) in [
             (AppSettingsKeys.calorieTarget, "2200"), (AppSettingsKeys.proteinTarget, "190"),
@@ -826,6 +830,9 @@ enum AppSettingsStore {
             keys.analysisWeightValue, keys.analysisWeightUnit, keys.analysisGoalDetail, keys.analysisAgeValue,
             keys.analysisHeightFeet, keys.analysisHeightInches, keys.analysisHeightCm, keys.analysisHeightUnit,
             keys.analysisTrainingDays, keys.analysisSleepHours, keys.analysisSleepNotes,
+            keys.analysisCheckInTrainingContext, keys.analysisCheckInBodyweightTrend, keys.analysisCheckInRecoverySleep,
+            keys.analysisCheckInStressSchedule, keys.analysisCheckInSorenessPain, keys.analysisCheckInNutritionAdherence,
+            keys.analysisCheckInHungerLevel, keys.analysisCheckInEnergyLevel, keys.analysisCheckInCravingsLevel,
             keys.medicalCurrentInjury, keys.medicalPainDuringExercise, keys.medicalCardioMetabolic,
             keys.medicalMedications, keys.medicalPregnancySurgery, keys.medicalSymptoms,
             keys.calorieTarget, keys.proteinTarget, keys.carbTarget, keys.fatTarget,
