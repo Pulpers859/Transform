@@ -235,7 +235,7 @@ struct AppSettingsView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Your profile, injury notes, left-out exercises, targets, medical answers, and theme on this phone will be cleared. Workouts, logs, photos and analyses are kept.")
+                Text("Your profile, injury notes, left-out exercises, targets, medical answers, check-in answers, and theme on this phone will be cleared. Workouts, logs, photos and analyses are kept.")
             }
             .confirmationDialog(
                 "Remove API Key?",

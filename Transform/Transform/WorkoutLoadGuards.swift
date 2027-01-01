@@ -85,7 +85,7 @@ enum TrainingBreak {
                 : "\(lead) Do fewer reps than last time and stop 3 to 4 short of your limit"
         }
         if advice.cut == 0 { return "\(lead) Repeat \(formatWeight(weight)) lb before adding weight" }
-        guard let load else { return "\(lead) Keep \(formatWeight(weight)) lb but stop 3 to 4 reps short of your limit" }
+        guard let load else { return "\(lead) Use \(formatWeight(weight)) lb but stop 3 to 4 reps short of your limit" }
         return "\(lead) Start at \(formatWeight(load)) lb instead of \(formatWeight(weight)) and stop 3 to 4 reps short of your limit"
     }
 

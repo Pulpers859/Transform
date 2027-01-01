@@ -65,7 +65,7 @@ final class LoadGuardTests: XCTestCase {
         let five = TrainingBreak.Advice(weeks: 5, stoppedTraining: true, cut: 0.05)
         XCTAssertEqual(TrainingBreak.cue(five, weight: 185, load: 175),
                        "You had 5 weeks without logged training since you last did this. Start at 175 lb instead of 185 and stop 3 to 4 reps short of your limit")
-        XCTAssertTrue(TrainingBreak.cue(five, weight: 15, load: nil).contains("Keep 15 lb but"))
+        XCTAssertTrue(TrainingBreak.cue(five, weight: 15, load: nil).contains("Use 15 lb but"))
         XCTAssertTrue(TrainingBreak.cue(five, weight: 0, load: nil).contains("fewer reps"))
         XCTAssertEqual(TrainingBreak.cue(.init(weeks: 9, stoppedTraining: false, cut: 0), weight: 185, load: nil),
                        "Last done 9 weeks ago. Repeat 185 lb before adding weight")
@@ -176,14 +176,14 @@ final class LoadGuardTests: XCTestCase {
 
     /// A year of adding one rep a week, moving up 5 lb at the top of the range, never hears it.
     func testAYearOfSteadyProgressIsNeverFlagged() {
-        var weight = 185.0, reps = 6
+        var weight = 245.0, reps = 6
         var history: [WorkoutPerformanceLogSnapshot] = []
         for week in 0..<52 {
             history.append(session([(weight, reps, nil), (weight, reps, nil)], daysAgo: (52 - week) * 7))
             XCTAssertNil(WorkoutProgressionEngine.sessionsWithoutProgress(history, workingWeight: weight, repRange: range), "week \(week)")
             if reps == 10 { weight += 5; reps = 6 } else { reps += 1 }
         }
-        XCTAssertGreaterThan(weight, 225, "Premise: the year covers several weights")
+        XCTAssertGreaterThan(weight, 285, "Premise: the year covers several weights")
     }
 
     func testThePlateauSentenceFitsTheGoal() {

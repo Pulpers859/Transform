@@ -40,12 +40,14 @@ final class NewUserProfileTests: XCTestCase {
 
     func testClearingLeavesNothingThatTheNextLaunchCouldBringBack() throws {
         let defaults = try freshDefaults()
-        for key in targets + [AppSettingsKeys.analysisAge, AppSettingsKeys.analysisAgeValue, AppSettingsKeys.analysisOccupation] {
+        for key in targets + [AppSettingsKeys.analysisAge, AppSettingsKeys.analysisAgeValue, AppSettingsKeys.analysisOccupation,
+                              AppSettingsKeys.analysisCheckInSorenessPain] {
             defaults.set("41", forKey: key)
         }
         AppSettingsStore.clearProfileAndTargets(in: defaults)
         AppSettingsStore.keepLegacyTargets(in: defaults)
-        XCTAssertTrue((targets + [AppSettingsKeys.analysisAge, AppSettingsKeys.analysisAgeValue, AppSettingsKeys.analysisOccupation])
+        XCTAssertTrue((targets + [AppSettingsKeys.analysisAge, AppSettingsKeys.analysisAgeValue, AppSettingsKeys.analysisOccupation,
+                              AppSettingsKeys.analysisCheckInSorenessPain])
             .allSatisfy { defaults.object(forKey: $0) == nil })
     }
 
