@@ -1043,6 +1043,8 @@ struct ExerciseCard: View {
     /// What the previous block's last ratings do to this block's first week
     /// (`WorkoutEffortGovernance.signal(startingBlockAfter:)`); read only in week 1.
     var previousBlockRatings: WorkoutEffortGovernance.Signal = .neutral
+    /// Every day with a log, for spotting a break (`TrainingBreak`).
+    let trainingDays: [Date]
     /// Whether this card is open. Ownership lives in the parent so the default (only the
     /// current lift open) can reason across exercises; the card just renders the state.
     let isExpanded: Bool
