@@ -1061,7 +1061,7 @@ extension ClaudeService {
                 case .holdBelowRange:
                     expected = "HOLD \(weight) lb and build reps (fell below the rep floor)"
                 case .reduceLoad:
-                    expected = "REDUCE LOAD below \(weight) lb (stalled under the rep floor across repeated sessions)"
+                    expected = "REDUCE LOAD below \(weight) lb (too heavy for the rep range)"
                 case .holdForRecovery:
                     expected = "HOLD \(weight) lb (repeated low RIR indicates recovery protection)"
                 }

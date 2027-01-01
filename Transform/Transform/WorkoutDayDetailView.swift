@@ -540,6 +540,7 @@ struct WorkoutDayDetailView: View {
         // note for why that was the expensive way to answer a per-exercise question.
         let historyByKey = performanceSnapshotsByKey
         let startingRatings = previousBlockRatings
+        let trainingDays = TrainingBreak.days(of: allPerformanceLogs.map(\.loggedAt))
 
         return VStack(alignment: .leading, spacing: 10) {
             TFSectionLabel(text: "Exercises")
@@ -572,6 +573,7 @@ struct WorkoutDayDetailView: View {
                     ] ?? [],
                     previousPrescription: previousPrescription(for: exercise),
                     previousBlockRatings: startingRatings,
+                    trainingDays: trainingDays,
                     isExpanded: expandedExerciseIDs.contains(exercise.persistentModelID),
                     onToggle: { toggleExercise(exercise) },
                     onToggleExpanded: { toggleExpanded(exercise) },
@@ -1343,7 +1345,7 @@ struct ExerciseCard: View {
         // looking reasonable — the lifter is told the number AND that it looks wrong.
         guard !outcome.isImplausibleSwing else {
             return ProgressionSuggestion(
-                icon: "exclamationmark.triangle.fill",
+                icon: ProgressionSuggestion.doubleCheckIcon,
                 text: "\(now) is a big jump from \(oldLoad) lb x \(freshest.reps)\(was). The estimate is about \(newLoad) lb — double-check it",
                 color: TFColor.warning
             )
@@ -1410,26 +1412,6 @@ struct ExerciseCard: View {
                 color: TFColor.warning
             )
         }
-        // Same rule as the load cue: after two or more blocks away (8 weeks) the old setting
-        // is not something to build on yet. Heuristic threshold copied from the load path.
-        // Computed outside the `if`: a trailing closure is not allowed in a condition list.
-        let exerciseKey = ExerciseWeightEntry.canonicalLookupKey(exercise.exerciseName)
-        let startOfToday = Calendar.current.startOfDay(for: Date())
-        let lastAssistedBeforeToday = performanceHistory.filter { snapshot in
-            snapshot.canonicalExerciseKey == exerciseKey
-                && snapshot.loggedAt < startOfToday
-                && AssistedProgression.workingSets(snapshot.setLogs) != nil
-        }.map(\.loggedAt).max()
-        if decision.verdict == .lessAssistance,
-           let lastAssisted = lastAssistedBeforeToday,
-           let weeks = Calendar.current.dateComponents([.weekOfYear], from: lastAssisted, to: Date()).weekOfYear,
-           weeks >= 8 {
-            return ProgressionSuggestion(
-                icon: "arrow.uturn.backward.circle.fill",
-                text: "Last done assisted \(weeks) weeks ago. Start at \(formatWeight(session.assist)) lb assistance and use less once it moves well again.",
-                color: TFColor.info
-            )
-        }
         let text = AssistedProgression.cue(for: decision, repRange: repRange)
         switch decision.verdict {
         case .lessAssistance:
@@ -1441,7 +1423,31 @@ struct ExerciseCard: View {
         }
     }
 
+    /// The usual advice, unless the lifter is back after a break (`TrainingBreak`). The rule and its
+    /// wording are pinned by LoadGuardTests; this choice between the two is UI and is not.
     var progressionSuggestion: ProgressionSuggestion? {
+        let suggestion = usualSuggestion
+        guard sessionSetLogs.isEmpty, let usual = suggestion, !usual.isFirstSession, let log = latestWeightLog else { return suggestion }
+        let lastDone = ([log.loggedAt] + performanceHistory.map(\.loggedAt)).max() ?? log.loggedAt
+        guard let advice = TrainingBreak.advice(lastDone: lastDone, trainingDays: trainingDays, now: .now,
+                                                isOlderAdult: AppSettingsStore.isOlderAdult),
+              // Short of a cut, a break only stops weight from going up.
+              advice.cut > 0 || usual.increasesLoad,
+              // A rep change too big to translate has its own warning.
+              usual.icon != ProgressionSuggestion.doubleCheckIcon,
+              // The deload already goes about 10% lighter.
+              !isDeloadContext || advice.cut > 0.10 else { return usual }
+        if gradesAssistedSession, let session = AssistedProgression.workingSets(progressionReferenceSets) {
+            return .afterBreak(text: TrainingBreak.assistedCue(advice, assistLbs: session.assist), load: nil)
+        }
+        let weight = progressionAnalysis.workingWeight ?? log.weightLbs
+        let load = TrainingBreak.startingLoad(from: weight, cut: advice.cut, exerciseName: exercise.exerciseName)
+        // Advice that already asks for less stands.
+        if let lower = usual.suggestedLoad, lower <= (load ?? weight), lower < weight { return usual }
+        return .afterBreak(text: TrainingBreak.cue(advice, weight: weight, load: load), load: load ?? weight)
+    }
+
+    private var usualSuggestion: ProgressionSuggestion? {
         // On a deload day, never tell the lifter to add weight — that contradicts the
         // prescription. Coach to hold the lighter load regardless of last session's reps.
         // On an assistance machine "lighter" means MORE help, so it gets its own sentence.
@@ -1470,17 +1476,9 @@ struct ExerciseCard: View {
             prescribedSets: graded.prescribedSets,
             targetRIR: sessionSetLogs.isEmpty ? previousPrescription.targetRIR : exercise.targetRIR,
             // Before the first set the cue is for today's session, not the one after it.
-            isForToday: sessionSetLogs.isEmpty
+            isForToday: sessionSetLogs.isEmpty,
+            isLosingFat: AppSettingsStore.isLosingFat
         )
-        // An exercise rotated back in after two or more blocks away: its last numbers are old,
-        // so hold them rather than build on them. Heuristic threshold (two 4-week blocks); not
-        // covered by a test, this file is outside the headless target. `loggedAt` is the date of
-        // the last log applied to the summary entry.
-        if let suggestion, suggestion.increasesLoad,
-           let weeks = Calendar.current.dateComponents([.weekOfYear], from: log.loggedAt, to: Date()).weekOfYear,
-           weeks >= 8 {
-            return .returningAfter(weeks: weeks, weight: log.weightLbs)
-        }
         // An unfinished session is not evidence that a load was easy. Before this, the
         // engine saw only the sets that exist and read "one good set" as a completed
         // prescription beaten — so stopping early was rewarded with heavier weight next
@@ -3530,15 +3528,11 @@ struct ProgressionSuggestion {
     }
 
     static let firstSessionIcon = "sparkles"
+    static let doubleCheckIcon = "exclamationmark.triangle.fill"
     var isFirstSession: Bool { icon == Self.firstSessionIcon }
 
-    static func returningAfter(weeks: Int, weight: Double) -> ProgressionSuggestion {
-        ProgressionSuggestion(
-            icon: "arrow.uturn.backward.circle.fill",
-            text: "Last done \(weeks) weeks ago. Start at \(formatLoad(weight)) and add weight once it moves well again.",
-            color: TFColor.info,
-            suggestedLoad: weight
-        )
+    static func afterBreak(text: String, load: Double?) -> ProgressionSuggestion {
+        ProgressionSuggestion(icon: "arrow.uturn.backward.circle.fill", text: text, color: TFColor.info, suggestedLoad: load)
     }
 
     /// The deload sentence for an assisted session: on an assistance machine "lighter" means
@@ -3593,10 +3587,12 @@ struct ProgressionSuggestion {
         sessionRatings: WorkoutEffortGovernance.Signal = .neutral,
         prescribedSets: Int? = nil,
         targetRIR: Int? = nil,
-        isForToday: Bool = false
+        isForToday: Bool = false,
+        isLosingFat: Bool = false
     ) -> ProgressionSuggestion? {
         let when = isForToday ? "today" : "next session"
         let key = ExerciseWeightEntry.canonicalLookupKey(exerciseName)
+        let liftHistory = performanceHistory.filter { $0.canonicalExerciseKey == key }
         let repsSignal = WorkoutProgressionEngine.effortSignal(
             for: key,
             from: performanceHistory,
@@ -3624,7 +3620,10 @@ struct ProgressionSuggestion {
             belowFloorStreak: belowFloorStreak,
             prescribedSets: prescribedSets,
             exerciseName: exerciseName,
-            targetRIR: targetRIR
+            targetRIR: targetRIR,
+            farMissLoad: WorkoutProgressionEngine.loadAfterFarMiss(
+                analysis, history: liftHistory, repRange: repRange, prescribedSets: prescribedSets,
+                targetRIR: targetRIR, exerciseName: exerciseName)
         ) else { return nil }
 
         let startingLoad = WorkoutProgressionEngine.startingLoad(for: decision, exerciseName: exerciseName)
@@ -3703,6 +3702,14 @@ struct ProgressionSuggestion {
                     color: TFColor.warning
                 )
             }
+            if let load = decision.farMissLoad {
+                return ProgressionSuggestion(
+                    icon: "arrow.down.circle.fill",
+                    text: "\(weightText) lb is too heavy for \(repRange.low) to \(repRange.high) reps for now. Use \(formatWeight(load)) lb from here",
+                    color: TFColor.warning,
+                    suggestedLoad: load
+                )
+            }
             let easier = WorkoutProgressionEngine.reducedLoad(from: decision.workingWeight, exerciseName: exerciseName)
             // At the smallest increment the equipment makes, there is no smaller load to drop
             // to, so "Drop to 5 lb — 5 lb has finished under 15 reps" is not advice. Say the
@@ -3753,6 +3760,16 @@ struct ProgressionSuggestion {
                     icon: "arrow.right.circle.fill",
                     text: "\(stay): \(target) before adding",
                     color: TFColor.info
+                )
+            }
+            if isForToday || prescribedSets != nil,
+               let sessions = WorkoutProgressionEngine.sessionsWithoutProgress(
+                liftHistory, workingWeight: decision.workingWeight, repRange: repRange) {
+                return ProgressionSuggestion(
+                    icon: "flame.fill",
+                    text: WorkoutProgressionEngine.plateauCue(
+                        sessions: sessions, weight: decision.workingWeight, isLosingFat: isLosingFat),
+                    color: TFColor.accent
                 )
             }
             if let goal = decision.extendedRepGoal {

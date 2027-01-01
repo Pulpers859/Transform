@@ -30,6 +30,8 @@ struct WorkoutProgressionLookup {
     var sessionRatings: WorkoutEffortGovernance.Signal = .neutral
     /// Display names, for lifts with a log but no summary entry.
     var namesByKey: [String: String] = [:]
+    /// Every day with a log, deload sessions included (`TrainingBreak`).
+    var trainingDays: [Date] = []
 }
 
 extension WorkoutProgressionLookup {
@@ -73,7 +75,8 @@ extension WorkoutProgressionLookup {
         self.init(snapshots: snapshots, repRangesByKey: ranges, prescribedSetsByKey: sets,
                   targetWeek: targetWeek, sessionRatings: sessionRatings,
                   namesByKey: Dictionary(performanceLogs.map { ($0.canonicalExerciseKey, $0.exerciseName) },
-                                         uniquingKeysWith: { first, _ in first }))
+                                         uniquingKeysWith: { first, _ in first }),
+                  trainingDays: TrainingBreak.days(of: performanceLogs.map(\.loggedAt)))
     }
 }
 
@@ -84,7 +87,7 @@ extension ClaudeService {
         let lastRange: RepRange?
         /// "3 days ago, 22.5 lb x 11/10/9, RIR 2; beat the target". Facts, never an instruction.
         let facts: String
-        /// nil for assisted sets, in a deload week, and after `longBreakWeeks` away, where the card
+        /// nil for assisted sets, in a deload week, and after a break (`TrainingBreak`), where the card
         /// gives no "add load" either.
         let verdict: ExerciseProgressionVerdict?
     }
@@ -99,9 +102,6 @@ extension ClaudeService {
         /// The newest session of any kind, assisted ones included.
         var newest: Date
     }
-
-    /// The card's "returning" threshold (`WorkoutDayDetailView.progressionSuggestion`).
-    static let longBreakWeeks = 8
 
     /// One record per logged lift, newest first. `entries` must be newest first.
     ///
@@ -133,21 +133,23 @@ extension ClaudeService {
             guard session != nil || entry.repsCompleted != nil || entry.weightLbs > 0 else { return nil }
 
             let range = lookup.repRangesByKey[key]
-            let weeksAway = Calendar.current.dateComponents([.weekOfYear], from: isAssisted ? (session?.loggedAt ?? entry.loggedAt) : entry.loggedAt, to: now).weekOfYear ?? 0
-            let isBackAfterBreak = weeksAway >= Self.longBreakWeeks
+            let lastDone = isAssisted ? (session?.loggedAt ?? entry.loggedAt) : entry.loggedAt
+            let breakAdvice = TrainingBreak.advice(lastDone: lastDone, trainingDays: lookup.trainingDays, now: now)
             let isDeload = lookup.targetWeek.map { MesocyclePhase.isDeloadWeek($0) } ?? false
             var verdict: ExerciseProgressionVerdict?
-            if let range, entry.weightLbs > 0, !isAssisted, !isBackAfterBreak, !isDeload,
+            var farMiss = false
+            if let range, entry.weightLbs > 0, !isAssisted, breakAdvice == nil, !isDeload,
                let decision = progressionDecision(for: entry, range: range, snapshots: snapshots, lookup: lookup) {
                 verdict = ExerciseProgressionVerdict(
                     canonicalKey: key, exerciseName: entry.exerciseName, kind: decision.kind,
                     weightLbs: decision.workingWeight, previousRepRange: range)
+                farMiss = decision.farMissLoad != nil
             }
 
             var facts = Self.ageText(from: session?.loggedAt ?? entry.loggedAt, to: now) + ", "
                 + Self.resultText(entry: entry, sets: session?.setLogs ?? [])
-            if let verdict { facts += "; " + Self.statusText(verdict.kind) }
-            if isBackAfterBreak { facts += "; back after a long break" }
+            if let verdict { facts += "; " + Self.statusText(verdict.kind, farMiss: farMiss) }
+            if let breakAdvice, breakAdvice.cut > 0 || !breakAdvice.stoppedTraining { facts += "; back after a long break" }
             return LoggedLift(canonicalKey: key, lastRange: range, facts: facts, verdict: verdict)
         }
     }
@@ -159,7 +161,10 @@ extension ClaudeService {
         let key = entry.key
         let graded = snapshots.filter { !$0.setLogs.isEmpty }.max { $0.loggedAt < $1.loggedAt }
         let sets = WorkoutProgressionEngine.latestUsableSetLogs(for: key, from: snapshots)
-        let streak = WorkingSetAnalysis.analyze(sets).workingWeight.map {
+        let analysis = WorkingSetAnalysis.analyze(sets)
+        // Off for a deload session, as on the card.
+        let targetRIR = graded.flatMap { MesocyclePhase.isDeloadSession(workoutDayNumber: $0.workoutDayNumber) ? nil : $0.prescribedTargetRIR }
+        let streak = analysis.workingWeight.map {
             WorkoutProgressionEngine.belowFloorStreak(
                 for: key, from: snapshots, workingWeight: $0, repFloor: range.low)
         } ?? 0
@@ -174,8 +179,10 @@ extension ClaudeService {
             belowFloorStreak: streak,
             prescribedSets: lookup.prescribedSetsByKey[key],
             exerciseName: entry.exerciseName,
-            // Off for a deload session, as on the card.
-            targetRIR: graded.flatMap { MesocyclePhase.isDeloadSession(workoutDayNumber: $0.workoutDayNumber) ? nil : $0.prescribedTargetRIR }
+            targetRIR: targetRIR,
+            farMissLoad: WorkoutProgressionEngine.loadAfterFarMiss(
+                analysis, history: snapshots, repRange: range, prescribedSets: lookup.prescribedSetsByKey[key],
+                targetRIR: targetRIR, exerciseName: entry.exerciseName)
         )
     }
 
@@ -214,12 +221,12 @@ extension ClaudeService {
         return "\(load) x \(reps)\(rir)"
     }
 
-    private static func statusText(_ kind: ProgressionVerdictKind) -> String {
+    private static func statusText(_ kind: ProgressionVerdictKind, farMiss: Bool) -> String {
         switch kind {
         case .addLoad: return "beat the target"
         case .addRepsInRange: return "inside the target"
         case .holdBelowRange: return "fell short of the target"
-        case .reduceLoad: return "stuck short of the target for several sessions"
+        case .reduceLoad: return farMiss ? "the weight was far too heavy for the target" : "stuck short of the target for several sessions"
         case .holdForRecovery: return "recovery is low after hard or painful sessions"
         }
     }

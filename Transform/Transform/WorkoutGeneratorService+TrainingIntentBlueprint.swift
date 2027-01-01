@@ -1459,7 +1459,7 @@ extension ClaudeService {
         case .restricted:
             notes.append("Recovery modulation RESTRICTED (\(recoveryAudit)): weekly priority set targets are capped at the bottom of their evidence band. Take the cut from back-off and accessory sets — preserve the first 1-2 hard sets of each exercise and the session's identity, keep accessories about 1 rep further from failure, and do NOT reduce loads.")
         case .constrained:
-            notes.append("Recovery modulation CONSTRAINED (\(recoveryAudit)): weekly priority set targets are capped at the midpoint of their evidence band. Session design should stay tight for shift-work recovery: trim filler first and keep compounds honest.")
+            notes.append("Recovery modulation CONSTRAINED (\(recoveryAudit)): weekly priority set targets are capped at the midpoint of their evidence band. Keep sessions tight: trim filler first and keep compounds honest.")
         case .insufficientData:
             notes.append("Recovery modulation OFF (\(recoveryAudit)): volume targets are unchanged rather than guessed from stale context.")
         case .ready:

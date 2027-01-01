@@ -7,7 +7,7 @@ struct TransformApp: App {
     private let startup: StartupConfiguration = StartupConfiguration.build()
 
     init() {
-        AppSettingsStore.seedPersonalProfileIfNeeded()
+        AppSettingsStore.prepareStoredProfile()
         _ = AppLifecycleMonitor.shared.start()
         // Set before launch finishes so a rest-over alert arriving while the app is open is
         // routed through it. The center holds its delegate weakly; `shared` keeps it alive.

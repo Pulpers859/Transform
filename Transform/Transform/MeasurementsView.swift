@@ -317,16 +317,18 @@ struct MeasurementsView: View {
                     deltaJudgement: TrainingPhase.resolve(currentTrendWeightLbs: weightTrend.currentTrendWeightLbs).isWeeklyChangeGood
                 )
 
-                MetricCard(
-                    title: "Goal",
-                    value: String(format: "%.0f", Config.bodyWeightGoalLbs),
-                    unit: "lbs",
-                    delta: latestWeight.map { $0.weightLbs - Config.bodyWeightGoalLbs },
-                    deltaUnit: "to go",
-                    icon: "target",
-                    color: TFColor.info,
-                    invertDelta: true
-                )
+                if let goal = Config.bodyWeightGoalLbs {
+                    MetricCard(
+                        title: "Goal",
+                        value: String(format: "%.0f", goal),
+                        unit: "lbs",
+                        delta: latestWeight.map { $0.weightLbs - goal },
+                        deltaUnit: "to go",
+                        icon: "target",
+                        color: TFColor.info,
+                        invertDelta: true
+                    )
+                }
             }
 
             // Say so when the newest entry is not what the cards show, so a waist just measured

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 struct AppSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @State private var showRestoreDefaultsConfirm = false
+    @State private var showClearSettingsConfirm = false
     @State private var showDeleteAPIKeyConfirm = false
     @State private var apiKeySetupPresentation: APIKeySetupPresentation?
     @State private var hasAnthropicAPIKey = Config.hasAnthropicKey
@@ -153,12 +153,12 @@ struct AppSettingsView: View {
                 }
 
                 Section {
-                    Button("Restore All Defaults", role: .destructive) {
-                        showRestoreDefaultsConfirm = true
+                    Button("Clear Profile & Settings", role: .destructive) {
+                        showClearSettingsConfirm = true
                     }
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Replaces all profile, target, and medical settings with app defaults.")
+                        Text("Erases your profile, injury notes, targets and medical answers on this phone. Workouts and logs are kept.")
                         // Stamped by build-sideload-ipa.yml, so the owner can tell which commit
                         // is installed. A build from anywhere else has no stamp.
                         Text("Build: \(Bundle.main.object(forInfoDictionaryKey: "TransformBuildLabel") as? String ?? "not a sideload build")")
@@ -226,16 +226,16 @@ struct AppSettingsView: View {
                 Text(backupMessage)
             }
             .confirmationDialog(
-                "Restore Defaults?",
-                isPresented: $showRestoreDefaultsConfirm,
+                "Clear Profile & Settings?",
+                isPresented: $showClearSettingsConfirm,
                 titleVisibility: .visible
             ) {
-                Button("Restore Defaults", role: .destructive) {
-                    restoreDefaults()
+                Button("Clear Profile & Settings", role: .destructive) {
+                    clearSettings()
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Your profile, injury notes, left-out exercises, targets, medical answers, and theme will be replaced with sample defaults.")
+                Text("Your profile, injury notes, left-out exercises, targets, medical answers, and theme on this phone will be cleared. Workouts, logs, photos and analyses are kept.")
             }
             .confirmationDialog(
                 "Remove API Key?",
@@ -360,46 +360,8 @@ struct AppSettingsView: View {
         }
     }
 
-    private func restoreDefaults() {
-        let keys = AppSettingsKeys.self
-        let seed = PersonalProfileSeed.self
-
-        UserDefaults.standard.set(seed.ageValue, forKey: keys.analysisAgeValue)
-        UserDefaults.standard.set(seed.sex, forKey: keys.analysisSex)
-        UserDefaults.standard.set(seed.build, forKey: keys.analysisBuild)
-        UserDefaults.standard.set(seed.heightFeet, forKey: keys.analysisHeightFeet)
-        UserDefaults.standard.set(seed.heightInches, forKey: keys.analysisHeightInches)
-        UserDefaults.standard.set(seed.heightCm, forKey: keys.analysisHeightCm)
-        UserDefaults.standard.set(seed.heightUnit, forKey: keys.analysisHeightUnit)
-        UserDefaults.standard.set(seed.weightValue, forKey: keys.analysisWeightValue)
-        UserDefaults.standard.set(seed.weightUnit, forKey: keys.analysisWeightUnit)
-        UserDefaults.standard.set(seed.occupation, forKey: keys.analysisOccupation)
-        UserDefaults.standard.set(seed.trainingDays, forKey: keys.analysisTrainingDays)
-        UserDefaults.standard.set(seed.trainingAge, forKey: keys.analysisTrainingAge)
-        UserDefaults.standard.set(seed.equipmentAccess, forKey: keys.analysisEquipmentAccess)
-        UserDefaults.standard.set(String(format: "%.1f", seed.sleepHours), forKey: keys.analysisSleepHours)
-        UserDefaults.standard.set(seed.sleepNotes, forKey: keys.analysisSleepNotes)
-        UserDefaults.standard.set(seed.painHistory, forKey: keys.analysisPainHistory)
-        UserDefaults.standard.removeObject(forKey: keys.leftOutLifts)
-        UserDefaults.standard.set(ActivityLevel.veryActive.rawValue, forKey: keys.analysisActivityLevel)
-        UserDefaults.standard.set(GoalCategory.recomposition.rawValue, forKey: keys.analysisPrimaryGoal)
-        UserDefaults.standard.set(seed.goalDetail, forKey: keys.analysisGoalDetail)
-        UserDefaults.standard.set(seed.lifestyleConstraints, forKey: keys.analysisLifestyleConstraints)
-
-        UserDefaults.standard.set(false, forKey: keys.medicalCurrentInjury)
-        UserDefaults.standard.set(false, forKey: keys.medicalPainDuringExercise)
-        UserDefaults.standard.set(false, forKey: keys.medicalCardioMetabolic)
-        UserDefaults.standard.set(false, forKey: keys.medicalMedications)
-        UserDefaults.standard.set(false, forKey: keys.medicalPregnancySurgery)
-        UserDefaults.standard.set(false, forKey: keys.medicalSymptoms)
-
-        UserDefaults.standard.set(String(Config.defaultCalorieTarget), forKey: keys.calorieTarget)
-        UserDefaults.standard.set(String(format: "%.0f", Config.defaultProteinTargetG), forKey: keys.proteinTarget)
-        UserDefaults.standard.set(String(format: "%.0f", Config.defaultCarbTargetG), forKey: keys.carbTarget)
-        UserDefaults.standard.set(String(format: "%.0f", Config.defaultFatTargetG), forKey: keys.fatTarget)
-        UserDefaults.standard.set(String(format: "%.0f", Config.defaultBodyWeightGoalLbs), forKey: keys.bodyWeightGoal)
-        AppSettingsStore.stampBodyWeightGoalChange()
-        UserDefaults.standard.set(0, forKey: keys.appearanceMode)
+    private func clearSettings() {
+        AppSettingsStore.clearProfileAndTargets()
         appearanceMode = 0
     }
 }
@@ -767,7 +729,7 @@ struct SettingsTargetsView: View {
     @AppStorage(AppSettingsKeys.proteinTarget) private var proteinTarget = String(format: "%.0f", Config.defaultProteinTargetG)
     @AppStorage(AppSettingsKeys.carbTarget) private var carbTarget = String(format: "%.0f", Config.defaultCarbTargetG)
     @AppStorage(AppSettingsKeys.fatTarget) private var fatTarget = String(format: "%.0f", Config.defaultFatTargetG)
-    @AppStorage(AppSettingsKeys.bodyWeightGoal) private var bodyWeightGoal = String(format: "%.0f", Config.defaultBodyWeightGoalLbs)
+    @AppStorage(AppSettingsKeys.bodyWeightGoal) private var bodyWeightGoal = ""
 
     var body: some View {
         Form {

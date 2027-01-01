@@ -1323,7 +1323,7 @@ struct DashboardView: View {
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Goal: \(String(format: "%.0f", Config.bodyWeightGoalLbs)) lbs")
+                    Text("Goal: \(String(format: "%.0f", Config.bodyWeightGoalLbs ?? 0)) lbs")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -1346,7 +1346,7 @@ struct DashboardView: View {
                 .frame(height: 6)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Goal \(String(format: "%.0f", Config.bodyWeightGoalLbs)) pounds: \(goalStatusText)")
+            .accessibilityLabel("Goal \(String(format: "%.0f", Config.bodyWeightGoalLbs ?? 0)) pounds: \(goalStatusText)")
         }
     }
 

@@ -42,7 +42,7 @@ final class BodyAnalysisLiveContractTests: XCTestCase {
                 build: "Athletic",
                 height: "5 ft 11 in",
                 currentWeight: "185 lb",
-                occupation: "Physician on rotating shifts",
+                occupation: "Nurse on rotating shifts",
                 trainingFrequency: "5 days per week",
                 trainingAge: "6+ years",
                 equipmentAccess: "Full commercial gym",

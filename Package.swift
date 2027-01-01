@@ -147,6 +147,8 @@ let package = Package(
                 "WorkoutProgressionEngine.swift",
                 // Every logged lift, and the rep range the app keeps for it (LoggedLiftTests).
                 "WorkoutLoggedLifts.swift",
+                // Breaks, far-too-heavy first weights and plateaus (LoadGuardTests).
+                "WorkoutLoadGuards.swift",
                 // Keeps corrected barbell weights intact across backups (BarWeightCorrectionTests).
                 "BarWeightCorrection.swift",
                 // Assisted pull-up/chin-up/dip progression (progress = less machine help).

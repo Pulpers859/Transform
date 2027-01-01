@@ -27,11 +27,11 @@ enum Config {
     static let defaultAnalysisCheckInEnergyLevel = 0
     static let defaultAnalysisCheckInCravingsLevel = 0
 
-    static let defaultCalorieTarget = 2200
-    static let defaultProteinTargetG = 190.0
-    static let defaultCarbTargetG = 220.0
-    static let defaultFatTargetG = 65.0
-    static let defaultBodyWeightGoalLbs = 185.0
+    // Shown until an analysis or the person sets their own: the 2,000-calorie day food labels use.
+    static let defaultCalorieTarget = 2000
+    static let defaultProteinTargetG = 100.0
+    static let defaultCarbTargetG = 250.0
+    static let defaultFatTargetG = 67.0
 
     static var anthropicAPIKey: String { anthropicKeyStatus.apiKey ?? "" }
 
@@ -60,7 +60,8 @@ enum Config {
     static var proteinTargetG: Double { AppSettingsStore.proteinTargetG }
     static var carbTargetG: Double { AppSettingsStore.carbTargetG }
     static var fatTargetG: Double { AppSettingsStore.fatTargetG }
-    static var bodyWeightGoalLbs: Double { AppSettingsStore.bodyWeightGoalLbs }
+    /// nil until the person sets a goal.
+    static var bodyWeightGoalLbs: Double? { AppSettingsStore.bodyWeightGoalLbs }
     static var analysisClientProfilePrompt: String { AppSettingsStore.analysisClientProfile.promptDescription }
     static var analysisCheckInPrompt: String { AppSettingsStore.analysisCheckIn.promptDescription }
     static var analysisInputContext: AnalysisInputContext { AppSettingsStore.analysisInputContext }
@@ -334,34 +335,6 @@ enum HeightUnit: String, CaseIterable, Identifiable {
     }
 }
 
-enum PersonalProfileSeed {
-    static let age = "30"
-    static let sex = "Male"
-    static let build = BuildProfileOption.muscularMedium.rawValue
-    static let height = "6'0\""
-    static let currentWeight = "195 lbs"
-    static let occupation = "Emergency medicine physician"
-    static let trainingFrequency = "Training 5-6 days/week"
-    static let trainingAge = TrainingExperienceOption.intermediate.rawValue
-    static let equipmentAccess = EquipmentAccessOption.commercialGym.rawValue
-    static let averageSleep = "Variable due to shift work; often 5-7 hours"
-    static let painHistory = "No major active injury reported; monitor overuse and recovery around long shifts"
-    static let activityLevel = "High daily activity from long clinical shifts and time on feet"
-    static let primaryGoal = "Body recomposition with visible abs and aesthetic proportions while maintaining performance for demanding clinical shifts"
-    static let lifestyleConstraints = "Shift-work schedule with variable sleep and meal timing"
-    static let weightValue = "195"
-    static let weightUnit = "lb"
-    static let goalDetail = "Visible abs and aesthetic proportions while maintaining performance for demanding clinical shifts"
-    static let ageValue = 30
-    static let heightFeet = 6
-    static let heightInches = 0
-    static let heightCm = 183
-    static let heightUnit = "ft/in"
-    static let trainingDays = 5
-    static let sleepHours = 6.0
-    static let sleepNotes = "Variable due to shift work"
-}
-
 enum MacroTargetSource: Equatable {
     case analysis
     case adaptiveReview
@@ -568,9 +541,9 @@ enum TrainingPhase {
 
     static func resolve(
         currentTrendWeightLbs: Double?,
-        goalWeightLbs: Double = Config.bodyWeightGoalLbs
+        goalWeightLbs: Double? = Config.bodyWeightGoalLbs
     ) -> TrainingPhase {
-        guard let current = currentTrendWeightLbs else { return .maintaining }
+        guard let current = currentTrendWeightLbs, let goalWeightLbs else { return .maintaining }
         if goalWeightLbs < current - Self.maintenanceBandLbs { return .cutting }
         if goalWeightLbs > current + Self.maintenanceBandLbs { return .gaining }
         return .maintaining
@@ -640,11 +613,11 @@ enum WeightGoalProgressResolver {
 
     static func resolve(
         trendPoints: [(date: Date, trendWeightLbs: Double)],
-        goalLbs: Double,
+        goalLbs: Double?,
         anchorDate: Date?,
         now: Date = Date()
     ) -> WeightGoalState {
-        guard let current = trendPoints.last?.trendWeightLbs else { return .noData }
+        guard let goalLbs, let current = trendPoints.last?.trendWeightLbs else { return .noData }
         if abs(current - goalLbs) <= Self.atGoalBandLbs { return .atGoal }
 
         let effectiveAnchorDate = anchorDate
@@ -813,29 +786,53 @@ struct AnalysisCheckIn {
 enum AppSettingsStore {
     private static let defaults = UserDefaults.standard
 
-    static func seedPersonalProfileIfNeeded() {
-        let seededValues: [(String, String)] = [
-            (AppSettingsKeys.analysisAge, PersonalProfileSeed.age),
-            (AppSettingsKeys.analysisSex, PersonalProfileSeed.sex),
-            (AppSettingsKeys.analysisBuild, PersonalProfileSeed.build),
-            (AppSettingsKeys.analysisHeight, PersonalProfileSeed.height),
-            (AppSettingsKeys.analysisCurrentWeight, PersonalProfileSeed.currentWeight),
-            (AppSettingsKeys.analysisOccupation, PersonalProfileSeed.occupation),
-            (AppSettingsKeys.analysisTrainingFrequency, PersonalProfileSeed.trainingFrequency),
-            (AppSettingsKeys.analysisTrainingAge, PersonalProfileSeed.trainingAge),
-            (AppSettingsKeys.analysisEquipmentAccess, PersonalProfileSeed.equipmentAccess),
-            (AppSettingsKeys.analysisAverageSleep, PersonalProfileSeed.averageSleep),
-            (AppSettingsKeys.analysisPainHistory, PersonalProfileSeed.painHistory),
-            (AppSettingsKeys.analysisActivityLevel, PersonalProfileSeed.activityLevel),
-            (AppSettingsKeys.analysisPrimaryGoal, PersonalProfileSeed.primaryGoal),
-            (AppSettingsKeys.analysisLifestyleConstraints, PersonalProfileSeed.lifestyleConstraints)
-        ]
+    /// Run once at launch, before any screen reads a setting. A new phone starts blank: until
+    /// 2027-01-01 every install was filled with one person's profile, goal weight and macros.
+    static func prepareStoredProfile() {
+        keepLegacyTargets(in: defaults)
+        migrateToStructuredFieldsIfNeeded()
+    }
 
-        for (key, value) in seededValues where defaults.object(forKey: key) == nil {
+    /// Phones set up before 2027-01-01 never stored a target that was left alone; the screens showed
+    /// the built-in numbers instead. Those numbers have changed, so write the old ones down once, or
+    /// the goal weight and macros would move by themselves. The text age only exists on a phone that
+    /// was filled in that way (or restored from one). Pinned by NewUserProfileTests.
+    static func keepLegacyTargets(in defaults: UserDefaults) {
+        guard defaults.object(forKey: AppSettingsKeys.analysisAge) != nil else { return }
+        for (key, value) in [
+            (AppSettingsKeys.calorieTarget, "2200"), (AppSettingsKeys.proteinTarget, "190"),
+            (AppSettingsKeys.carbTarget, "220"), (AppSettingsKeys.fatTarget, "65"),
+            (AppSettingsKeys.bodyWeightGoal, "185")
+        ] where defaults.object(forKey: key) == nil {
             defaults.set(value, forKey: key)
         }
+    }
 
-        migrateToStructuredFieldsIfNeeded()
+    static var isOlderAdult: Bool { defaults.integer(forKey: AppSettingsKeys.analysisAgeValue) >= 65 }
+
+    static var isLosingFat: Bool {
+        defaults.string(forKey: AppSettingsKeys.analysisPrimaryGoal) == GoalCategory.fatLoss.rawValue
+    }
+
+    /// Settings' "Clear Profile & Settings". Includes the old text fields, which the next launch
+    /// would otherwise copy back into the new ones.
+    static func clearProfileAndTargets(in defaults: UserDefaults = .standard) {
+        let keys = AppSettingsKeys.self
+        for key in [
+            keys.analysisAge, keys.analysisSex, keys.analysisBuild, keys.analysisHeight, keys.analysisCurrentWeight,
+            keys.analysisOccupation, keys.analysisTrainingFrequency, keys.analysisTrainingAge,
+            keys.analysisEquipmentAccess, keys.analysisAverageSleep, keys.analysisPainHistory, keys.leftOutLifts,
+            keys.analysisActivityLevel, keys.analysisPrimaryGoal, keys.analysisLifestyleConstraints,
+            keys.analysisWeightValue, keys.analysisWeightUnit, keys.analysisGoalDetail, keys.analysisAgeValue,
+            keys.analysisHeightFeet, keys.analysisHeightInches, keys.analysisHeightCm, keys.analysisHeightUnit,
+            keys.analysisTrainingDays, keys.analysisSleepHours, keys.analysisSleepNotes,
+            keys.medicalCurrentInjury, keys.medicalPainDuringExercise, keys.medicalCardioMetabolic,
+            keys.medicalMedications, keys.medicalPregnancySurgery, keys.medicalSymptoms,
+            keys.calorieTarget, keys.proteinTarget, keys.carbTarget, keys.fatTarget,
+            keys.bodyWeightGoal, keys.bodyWeightGoalSetAt, keys.appearanceMode
+        ] {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     private static func migrateToStructuredFieldsIfNeeded() {
@@ -1179,8 +1176,9 @@ enum AppSettingsStore {
         double(for: AppSettingsKeys.fatTarget, default: Config.defaultFatTargetG, min: 20, max: 250)
     }
 
-    static var bodyWeightGoalLbs: Double {
-        double(for: AppSettingsKeys.bodyWeightGoal, default: Config.defaultBodyWeightGoalLbs, min: 50, max: 999)
+    static var bodyWeightGoalLbs: Double? {
+        let stored = double(for: AppSettingsKeys.bodyWeightGoal, default: 0, min: 0, max: 999)
+        return stored >= 50 ? stored : nil
     }
 
     /// When the body-weight goal was last changed. Goal progress is measured
@@ -1194,25 +1192,6 @@ enum AppSettingsStore {
 
     static func stampBodyWeightGoalChange(at date: Date = Date()) {
         defaults.set(date.timeIntervalSince1970, forKey: AppSettingsKeys.bodyWeightGoalSetAt)
-    }
-
-    static var personalAnalysisProfile: AnalysisClientProfile {
-        AnalysisClientProfile(
-            age: PersonalProfileSeed.age,
-            sex: PersonalProfileSeed.sex,
-            build: PersonalProfileSeed.build,
-            height: PersonalProfileSeed.height,
-            currentWeight: PersonalProfileSeed.currentWeight,
-            occupation: PersonalProfileSeed.occupation,
-            trainingFrequency: PersonalProfileSeed.trainingFrequency,
-            trainingAge: PersonalProfileSeed.trainingAge,
-            equipmentAccess: PersonalProfileSeed.equipmentAccess,
-            averageSleep: PersonalProfileSeed.averageSleep,
-            painHistory: PersonalProfileSeed.painHistory,
-            activityLevel: PersonalProfileSeed.activityLevel,
-            primaryGoal: PersonalProfileSeed.primaryGoal,
-            lifestyleConstraints: PersonalProfileSeed.lifestyleConstraints
-        )
     }
 
     private static func string(for key: String, default defaultValue: String) -> String {

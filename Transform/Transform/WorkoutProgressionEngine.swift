@@ -62,6 +62,9 @@ struct WorkoutProgressionDecision: Equatable {
     /// The load to use when every set was logged as clearly too easy; may be more than one step
     /// (`WorkoutProgressionEngine.loadAfterEasySets`). nil means the ordinary single step.
     var easySetsLoad: Double? = nil
+    /// The load to use after a weight that was far too heavy from the start
+    /// (`WorkoutProgressionEngine.loadAfterFarMiss`). Only with `.reduceLoad`.
+    var farMissLoad: Double? = nil
     let usedPerSetEvidence: Bool
     let effortSignal: WorkoutExerciseEffortSignal
 }
@@ -188,7 +191,8 @@ enum WorkoutProgressionEngine {
         belowFloorStreak: Int = 0,
         prescribedSets: Int? = nil,
         exerciseName: String? = nil,
-        targetRIR: Int? = nil
+        targetRIR: Int? = nil,
+        farMissLoad: Double? = nil
     ) -> WorkoutProgressionDecision? {
         // Without a name the equipment step is unknown, so the range's own top is the goal.
         func repGoal(at weight: Double) -> Int {
@@ -246,7 +250,8 @@ enum WorkoutProgressionEngine {
             // one names the load, and holding a load that is too heavy is not protection.
             let isMaxedOut = repKind == .addLoad && stepIsUnusable(at: workingWeight)
             let kind: ClaudeService.ProgressionVerdictKind
-            if repKind == .holdBelowRange && belowFloorStreak >= 2 {
+            let farMiss = repKind == .holdBelowRange ? farMissLoad : nil
+            if farMiss != nil || (repKind == .holdBelowRange && belowFloorStreak >= 2) {
                 kind = .reduceLoad
             } else if effortSignal == .protectRecovery && repKind != .holdBelowRange {
                 kind = .holdForRecovery
@@ -268,6 +273,7 @@ enum WorkoutProgressionEngine {
                 extendedRepGoal: goal > repRange.high ? goal : nil,
                 isMaxedOut: isMaxedOut,
                 easySetsLoad: kind == .addLoad ? easySetsLoad : nil,
+                farMissLoad: farMiss,
                 usedPerSetEvidence: true,
                 effortSignal: effortSignal
             )
@@ -317,7 +323,8 @@ enum WorkoutProgressionEngine {
         belowFloorStreak: Int = 0,
         prescribedSets: Int? = nil,
         exerciseName: String? = nil,
-        targetRIR: Int? = nil
+        targetRIR: Int? = nil,
+        farMissLoad: Double? = nil
     ) -> WorkoutProgressionDecision? {
         evaluate(
             analysis: WorkingSetAnalysis.analyze(latestSetLogs),
@@ -328,7 +335,8 @@ enum WorkoutProgressionEngine {
             belowFloorStreak: belowFloorStreak,
             prescribedSets: prescribedSets,
             exerciseName: exerciseName,
-            targetRIR: targetRIR
+            targetRIR: targetRIR,
+            farMissLoad: farMissLoad
         )
     }
 
@@ -649,6 +657,7 @@ enum WorkoutProgressionEngine {
         case .addLoad:
             return decision.easySetsLoad ?? nextLoad(from: decision.workingWeight, exerciseName: exerciseName)
         case .reduceLoad:
+            if let load = decision.farMissLoad { return load }
             let reduced = reducedLoad(from: decision.workingWeight, exerciseName: exerciseName)
             return reduced < decision.workingWeight ? reduced : nil
         case .addRepsInRange, .holdBelowRange, .holdForRecovery:
