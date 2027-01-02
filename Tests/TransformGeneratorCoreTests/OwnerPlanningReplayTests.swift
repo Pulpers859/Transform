@@ -114,7 +114,9 @@ final class OwnerPlanningReplayTests: XCTestCase {
         }
         XCTAssertEqual(service.preflightFixedDoseSubstitution(rowFinalization.plan.menus, plannedBaseline: original), .structurallyEligible)
         XCTAssertEqual(pressdownResult.decision, .consolidated(day: 5, removed: "Rope Triceps Pressdown"))
-        XCTAssertEqual(delivered.menus.map(\.count), [6, 6, 0, 6, 6, 5, 0])
+        // A row moved from Pull to a full Upper day, in place of its rear-delt lift (SHAPE-001).
+        XCTAssertEqual(delivered.menus.map(\.count), [6, 6, 0, 6, 5, 5, 0])
+        XCTAssertTrue(delivered.menus[0].contains { $0.exerciseName == "Chest-Supported Row" })
         let expectedReceipts = delivered.menus.indices.flatMap { day in
             delivered.menus[day].indices.map { slot in
                 let item = delivered.menus[day][slot]
@@ -152,8 +154,9 @@ final class OwnerPlanningReplayTests: XCTestCase {
         }
         let appended = try XCTUnwrap(service.menusByAppendingBalanceExercise(to: noRow,
             blueprint: original.blueprint, weekNumber: 1, avoidedExercises: [], candidates: rowCandidates))
-        XCTAssertEqual(appended[rowDay].count, 6)
-        XCTAssertEqual(snapshot([Array(appended[rowDay].prefix(5))]), snapshot([noRow[rowDay]]))
+        let grown = try XCTUnwrap(appended.indices.first { appended[$0].count > noRow[$0].count })
+        XCTAssertEqual(appended.map(\.count).reduce(0, +), noRow.map(\.count).reduce(0, +) + 1)
+        XCTAssertEqual(snapshot([Array(appended[grown].dropLast())]), snapshot([noRow[grown]]))
         let covered = service.enforceHorizontalPullCoverage(noRow, blueprint: original.blueprint,
             trainingIntent: intent, weekNumber: 1, avoidedExercises: [], lockedPrefixCounts: original.lockedPrefixCounts)
         XCTAssertEqual(snapshot(covered), snapshot(appended), "This fixture must reach append, not fallback")
@@ -171,7 +174,7 @@ final class OwnerPlanningReplayTests: XCTestCase {
         let repairedAppend = service.finalizeRowBalance(appendedBaseline, trainingIntent: intent,
             baselineMessages: [], baselineReceipts: [], collectFunding: false)
         XCTAssertEqual(repairedAppend.plan.roleFloorAdmission, .admitted)
-        XCTAssertEqual(repairedAppend.plan.menus.map(\.count), original.menus.map(\.count))
+        XCTAssertEqual(repairedAppend.plan.menus.map(\.count), appended.map(\.count))
         XCTAssertTrue(service.plannedBackBalanceFindings(repairedAppend.plan.menus, blueprint: original.blueprint).isEmpty)
         // Retained identities and non-admitted plans must fail closed with the exact baseline.
         var retained = original.retainedKeysByDay

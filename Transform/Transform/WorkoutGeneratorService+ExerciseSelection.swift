@@ -1949,7 +1949,9 @@ extension ClaudeService {
                 style: style
             )
 
-            let targetCount = MesocyclePhase.isDeloadWeek(weekNumber) ? deloadDayExerciseTarget : 6
+            // Weeks 2 and 3 hold last week's lineup, size included.
+            let targetCount = MesocyclePhase.isDeloadWeek(weekNumber) ? deloadDayExerciseTarget
+                : previousExercises.isEmpty ? 6 : min(6, max(5, previousExercises.count))
             var selected: [(name: String, target: String)] = []
             var used = usedAcrossDays
 
@@ -2006,9 +2008,10 @@ extension ClaudeService {
                 blockRotation: rotation
             )
             let focusPrimeCap = focusPrimeSlotCap(targetPrioritySlots: plan.targetPrioritySlots)
-            func consider(_ candidate: (name: String, target: String)) {
+            func consider(_ candidate: (name: String, target: String), isHeld: Bool = false) {
                 let key = normalizeExerciseName(candidate.name)
-                guard !used.contains(key) else { return }
+                // A lift done on two days last week is held on both.
+                guard !used.contains(key) || (isHeld && !selected.contains { normalizeExerciseName($0.name) == key }) else { return }
                 guard dayPatternCapAllows(candidateName: candidate.name, candidateTarget: candidate.target, in: selected) else { return }
                 // Skipping here does not shorten the day: the loop simply moves to the next
                 // catalogue entry, and the generic-catalogue and cross-day rescue sweeps below
@@ -2039,7 +2042,7 @@ extension ClaudeService {
                 catalog.prefix(while: { reference.lastBlock.contains(ExerciseWeightEntry.canonicalLookupKey($0.name)) }).count
             } ?? 0
             for candidate in catalog.prefix(referenceCount) where selected.count < targetCount {
-                consider(candidate)
+                consider(candidate, isHeld: rotation?.allowsSwaps == false)
             }
             if let rotation, rotation.allowsSwaps {
                 let dayLabel = "d\(allMenus.count + 1) "
@@ -2331,8 +2334,9 @@ extension ClaudeService {
             publishConflictLogs: false
         )
         menuPlanningTrace?("allocated", allocatedMenus)
+        let declaredBlueprint = declaringHeldCoreWork(blueprint, menus: allocatedMenus, previousWeekDays: previousWeekDays ?? [])
         let deliveredBlueprint = MesocyclePhase.isDeloadWeek(weekNumber)
-            ? deloadBlueprint(blueprint, deliveredBy: allocatedMenus) : blueprint
+            ? deloadBlueprint(declaredBlueprint, deliveredBy: allocatedMenus) : declaredBlueprint
         let baseline = SubstitutionPlanningBaseline(menus: allocatedMenus, blueprint: deliveredBlueprint,
             weekNumber: weekNumber, lockedPrefixCounts: lockedPrefixCounts,
             retainedKeysByDay: allocatedMenus.indices.map { day in

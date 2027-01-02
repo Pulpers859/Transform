@@ -476,7 +476,7 @@ final class UserJourneySimulationTests: XCTestCase {
         XCTAssertEqual(coreCallbacks, 1)
         XCTAssertEqual(phases.map { $0.0 }, ["initialSelection", "baselineCoverage", "priorityFeasibility",
             "baselineCoverageRecheck", "horizontalPullCoverage", "maintenanceBreadth", "lowerKneeAnchor",
-            "sessionOrder", "allocated", "sessionCapacity", "finalized"], "Phase labels identify operations, not success verdicts")
+            "weekShape", "sessionOrder", "allocated", "sessionCapacity", "finalized"], "Phase labels identify operations, not success verdicts")
         let initial = try XCTUnwrap(phases.first { $0.0 == "initialSelection" })
         XCTAssertLessThanOrEqual(initial.1[lower].count, 6)
         XCTAssertEqual(observed.menus[lower].count, 6)
@@ -1851,8 +1851,10 @@ final class UserJourneySimulationTests: XCTestCase {
             if persona.name == "Compound priority area, small muscles", weekNumber < 4 {
                 XCTAssertTrue(capacity.plan.menus.allSatisfy { $0.count <= 6 }, capacity.decision)
                 if (2...3).contains(weekNumber) {
-                    XCTAssertTrue(capacity.decision.contains("adopted six-slot cross-day triceps consolidation"),
-                        "Week \(weekNumber) must adopt the complete-dose six-slot transfer: \(capacity.decision)")
+                    // Holding week 1's lineup (SHAPE-001) leaves nothing to consolidate in some weeks.
+                    XCTAssertTrue(capacity.decision.contains("adopted six-slot cross-day triceps consolidation")
+                        || capacity.decision.contains("already within six"),
+                        "Week \(weekNumber) must end at six with its complete dose: \(capacity.decision)")
                 }
                 if capacity.decision.contains("cross-day triceps consolidation") {
                     var removed: [ClaudeService.PreSelectedExercise] = []
