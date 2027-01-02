@@ -1191,8 +1191,8 @@ final class UserJourneySimulationTests: XCTestCase {
         let vertical = locations.filter { matches($0, patterns: service.verticalPullPatterns) }
         let rows = locations.filter { matches($0, patterns: service.horizontalPullPatterns) }
         XCTAssertEqual(vertical.reduce(0) { $0 + baseline[$1.0][$1.1].prescribedSets }, 6,
-            "Measured at ac0c12c, two sets a lift: three vertical pulls against one row; row balance remains unresolved")
-        XCTAssertEqual(rows.reduce(0) { $0 + baseline[$1.0][$1.1].prescribedSets }, 2)
+            "Measured at ac0c12c, two sets a lift: three vertical pulls against two rows since the block holds its lineup (SHAPE-001)")
+        XCTAssertEqual(rows.reduce(0) { $0 + baseline[$1.0][$1.1].prescribedSets }, 4)
         let originalTotal = baseline.joined().reduce(0) { $0 + $1.prescribedSets }
         var trialCount = 0
         for donor in vertical where baseline[donor.0][donor.1].prescribedSets > 1 {

@@ -160,7 +160,8 @@ extension ClaudeService {
                     // not a new funding allowance; the comparison still applies each
                     // candidate's actual, potentially lower ceiling below.
                     let widestCeiling = max(proceduralSets(for: baseline.weekNumber,
-                        exerciseName: name, muscleTarget: item.muscleTarget, goalPolicy: blueprint.calibration.goalPolicy), 4)
+                        exerciseName: name, muscleTarget: item.muscleTarget, goalPolicy: blueprint.calibration.goalPolicy,
+                    holdsStartingSets: blueprint.calibration.recoveryConstrained), 4)
                     guard item.prescribedSets <= widestCeiling else {
                         return .refused(.invalidContext)
                     }
@@ -243,7 +244,8 @@ extension ClaudeService {
                 let isDeload = MesocyclePhase.isDeloadWeek(weekNumber)
                 let floor = isDeload ? min(cost.setFloor, 2) : cost.setFloor
                 let ceiling = max(proceduralSets(for: weekNumber, exerciseName: slot.exerciseName,
-                    muscleTarget: slot.muscleTarget, goalPolicy: blueprint.calibration.goalPolicy),
+                    muscleTarget: slot.muscleTarget, goalPolicy: blueprint.calibration.goalPolicy,
+                    holdsStartingSets: blueprint.calibration.recoveryConstrained),
                     prime && !isDeload ? 4 : 0)
                 guard slot.prescribedSets >= floor, slot.prescribedSets <= ceiling else {
                     return .rejected(.roleDose(day: day, exercise: index))

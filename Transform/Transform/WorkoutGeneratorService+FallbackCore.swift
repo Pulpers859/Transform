@@ -1489,8 +1489,11 @@ extension ClaudeService {
 
     // EvidenceProfile.md DEL-001 / REST-001 [confidence: low-moderate / low-moderate]
     func proceduralSets(for weekNumber: Int, exerciseName: String, muscleTarget: String,
-        goalPolicy: WorkoutGoalPolicy? = nil) -> Int {
-        let phase = phasePrescription(for: goalPolicy?.setPhaseWeek(weekNumber) ?? weekNumber)
+        goalPolicy: WorkoutGoalPolicy? = nil, holdsStartingSets: Bool = false) -> Int {
+        // Short sleep caps the focus muscles all block (SLEEP-002), so the sets weeks 2 and 3 add could
+        // only go to everything else. Hold week 1's sets then; load and effort still progress.
+        let phaseWeek = goalPolicy?.setPhaseWeek(weekNumber) ?? weekNumber
+        let phase = phasePrescription(for: holdsStartingSets && (2...3).contains(phaseWeek) ? 1 : phaseWeek)
         switch proceduralExerciseRole(for: exerciseName, muscleTarget: muscleTarget) {
         case .anchor:
             return phase.anchorSets

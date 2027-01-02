@@ -148,6 +148,48 @@ extension ClaudeService {
                                       in: pairs(updated[upper], without: replaced)) else { continue }
             if let replaced { updated[upper][replaced] = moved } else { updated[upper].append(moved) }
             updated[giver].remove(at: from)
+
+            // The row that moved may have been the giving day's only one. Two overhead pulls and no row
+            // on Pull day is what the back-balance rule exists to prevent, so the second becomes a row
+            // for the same muscle.
+            let left = backSlots(giver)
+            guard left.count >= 2, left.allSatisfy({ verticalPullPatterns.contains(updated[giver][$0].movementPattern) }),
+                  let second = left.last(where: { $0 >= prefix && updated[giver][$0].role != .anchor }) else { continue }
+            let planned = Set(updated.joined().map { normalizeExerciseName($0.exerciseName) })
+            let target = updated[giver][second].muscleTarget
+            if let row = ["Single-Arm Dumbbell Row", "Single-Arm Cable Row"].first(where: { name in
+                normalizedPriorityText(target) == normalizedPriorityText("Lats") && isAllowed(name, target)
+                    && !planned.contains(normalizeExerciseName(name))
+                    && dayPatternCapAllows(candidateName: name, candidateTarget: target, in: pairs(updated[giver], without: second))
+            }) {
+                updated[giver][second] = slot(row, target)
+            }
+        }
+        // Two versions of one lift in a day are one lift done twice: the cable raise is already done with
+        // the cable behind the back, and a rope and a V-bar press the same way. Only as a block starts.
+        // Arms day is left to `finalizePressdownReduction`.
+        if lastWeek.isEmpty {
+            for day in updated.indices where style(day) != "Arms" {
+                func second(of isTwin: (String) -> Bool) -> Int? {
+                    let found = updated[day].indices.filter { isTwin(updated[day][$0].exerciseName.lowercased()) }
+                    return found.count >= 2 ? found.last : nil
+                }
+                let raise = second(of: { $0 == "cable lateral raise" || $0 == "behind-the-back cable lateral raise" })
+                let pressdown = second(of: { $0.contains("pressdown") })
+                for (index, options) in [
+                    (raise, ["Leaning Dumbbell Lateral Raise", "Dumbbell Lateral Raise", "Machine Lateral Raise"]),
+                    (pressdown, ["Overhead Cable Triceps Extension", "EZ-Bar Skull Crusher"])
+                ] {
+                    guard let index else { continue }
+                    let planned = Set(updated.joined().map { normalizeExerciseName($0.exerciseName) })
+                    let target = updated[day][index].muscleTarget
+                    guard let name = options.first(where: {
+                        isAllowed($0, target) && !planned.contains(normalizeExerciseName($0))
+                            && dayPatternCapAllows(candidateName: $0, candidateTarget: target, in: pairs(updated[day], without: index))
+                    }) else { continue }
+                    updated[day][index] = slot(name, target)
+                }
+            }
         }
         return updated
     }

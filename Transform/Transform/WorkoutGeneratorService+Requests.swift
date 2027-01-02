@@ -846,7 +846,7 @@ extension ClaudeService {
         // stack a second deload on top of the ~46% cut already in the menu.
         case 2:
             return """
-            Week 2 — Accumulation. The menu has already raised some set counts by one; do not
+            Week 2 — Accumulation. The menu may have raised some set counts by one; do not
             restate that arithmetic or claim credit for it. The menu also prints each exercise's rep
             range: a stable range is what lets double progression work, so progress comes from
             load and reps, not from new ranges. Target RPE 7-8 (about 2 reps in reserve).

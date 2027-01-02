@@ -92,8 +92,10 @@ final class OwnerPlanningReplayTests: XCTestCase {
         // finalizer, not an invented sparse menu that cannot satisfy appearance reservation.
         XCTAssertEqual(original.roleFloorAdmission, .admitted)
         let originalBack = rowSummary(original.menus, blueprint: original.blueprint)
-        XCTAssertEqual(originalBack.verticalSets, 6)
-        XCTAssertEqual(originalBack.rowingSets, 2)
+        // The week arrives balanced since SHAPE-001 puts a row on Upper and keeps one on Pull; before
+        // it, this was 6 overhead and 2 rowing sets, repaired afterwards by the row finalizer.
+        XCTAssertEqual(originalBack.verticalSets, 3)
+        XCTAssertEqual(originalBack.rowingSets, 5)
         XCTAssertEqual(delivered.roleFloorAdmission, .admitted)
         let fundedBack = rowSummary(delivered.menus, blueprint: delivered.blueprint)
         XCTAssertEqual(fundedBack.verticalSets, 3)
@@ -107,12 +109,12 @@ final class OwnerPlanningReplayTests: XCTestCase {
                 return old.exerciseName == new.exerciseName ? nil : "\(old.exerciseName) -> \(new.exerciseName)"
             }
         }
-        XCTAssertEqual(changes, ["Lat Pulldown -> Single-Arm Dumbbell Row"])
+        XCTAssertEqual(changes, [])
+        XCTAssertTrue(delivered.menus.joined().contains { $0.exerciseName == "Single-Arm Dumbbell Row" })
         guard case .dosePreserved = service.compareAllocatedDoseOnly(delivered.menus, baseline: original.menus,
             blueprint: original.blueprint, weekNumber: 1) else {
             return XCTFail("A row improvement must preserve complete-plan dose")
         }
-        XCTAssertEqual(service.preflightFixedDoseSubstitution(rowFinalization.plan.menus, plannedBaseline: original), .structurallyEligible)
         XCTAssertEqual(pressdownResult.decision, .consolidated(day: 5, removed: "Rope Triceps Pressdown"))
         // A row moved from Pull to a full Upper day, in place of its rear-delt lift (SHAPE-001).
         XCTAssertEqual(delivered.menus.map(\.count), [6, 6, 0, 6, 5, 5, 0])
@@ -457,7 +459,7 @@ final class OwnerPlanningReplayTests: XCTestCase {
         var report = ["TEST ONLY: two same-day pressdown removals; no new exercises, API or live adoption. Primary metadata totals are not proof of equal biological stimulus."]
         let upper = try XCTUnwrap(baseline.blueprint.dayPlans.firstIndex { $0.style == "Upper" })
         let cable = try XCTUnwrap(baseline.menus[upper].firstIndex { $0.exerciseName == "Cable Lateral Raise" })
-        let behind = try XCTUnwrap(baseline.menus[upper].firstIndex { $0.exerciseName == "Behind-the-Back Cable Lateral Raise" })
+        let behind = try XCTUnwrap(baseline.menus[upper].lastIndex { $0.muscleTarget == "Lateral Deltoids" })
         var lateralConsolidation = baseline.menus
         lateralConsolidation[upper][cable].prescribedSets += lateralConsolidation[upper][behind].prescribedSets
         lateralConsolidation[upper].remove(at: behind)

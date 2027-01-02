@@ -441,7 +441,7 @@ enum CoachingVoice {
             "Keep the neck long and the traps quiet — the shoulder should be doing all of the lifting."
         ],
         .rearDelt: [
-            "Keep the chest supported and lead with the elbows so the rear delts carry the movement.",
+            "Lead with the elbows and keep the shoulders down so the rear delts carry the movement.",
             "Stop when the arms reach the torso line rather than driving them behind it.",
             "Keep the movement slow enough that no swing contributes to the rep."
         ],

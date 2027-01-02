@@ -34,6 +34,9 @@ final class WeekShapeTests: XCTestCase {
             for day in week.menus.indices where !week.menus[day].isEmpty {
                 XCTAssertTrue((5...6).contains(week.menus[day].count), "\(label) day \(day + 1)")
                 if style(week.blueprint, day) == "Upper" { XCTAssertTrue(trains("back", week.menus[day]), label) }
+                if style(week.blueprint, day) == "Pull" {
+                    XCTAssertTrue(week.menus[day].contains { $0.movementPattern == "Row" }, "\(label): Pull keeps a row")
+                }
             }
             XCTAssertEqual(week.names.sorted(), weeks[0].names.sorted(), "\(label) keeps week 1's lifts")
         }
@@ -123,6 +126,26 @@ final class WeekShapeTests: XCTestCase {
         XCTAssertEqual(names(result, "Lower"), legs.map(\.0))
         XCTAssertEqual(names(result, "Upper"), upper.map(\.0))
         XCTAssertEqual(names(result, "Pull"), pull.map(\.0))
+    }
+
+    func testTwoVersionsOfOneLiftBecomeTwoLifts() throws {
+        let result = try finished(
+            legs: [("Leg Press", "Quads"), ("Cable Pull-Through", "Glutes")],
+            upper: [("Machine Incline Press", "Upper Chest"), ("Chest-Supported Row", "Upper Back"), ("Cable Lateral Raise", "Lateral Deltoids"),
+                    ("Behind-the-Back Cable Lateral Raise", "Lateral Deltoids"), ("Rope Triceps Pressdown", "Triceps"), ("V-Bar Pressdown", "Triceps")])
+        XCTAssertEqual(names(result, "Upper"), ["Machine Incline Press", "Chest-Supported Row", "Cable Lateral Raise",
+                                                "Leaning Dumbbell Lateral Raise", "Rope Triceps Pressdown", "Overhead Cable Triceps Extension"])
+    }
+
+    /// On short sleep the focus muscles are capped all block, so nothing else may outgrow them.
+    func testShortSleepHoldsWeekOnesSets() {
+        func sets(_ week: Int, held: Bool) -> Int {
+            service.proceduralSets(for: week, exerciseName: "EZ-Bar Curl", muscleTarget: "Biceps", holdsStartingSets: held)
+        }
+        XCTAssertEqual(sets(2, held: true), sets(1, held: false))
+        XCTAssertEqual(sets(3, held: true), sets(1, held: false))
+        XCTAssertEqual(sets(4, held: true), sets(4, held: false))
+        XCTAssertGreaterThan(sets(2, held: false), sets(1, held: false), "Premise")
     }
 
     // MARK: - Effort targets
