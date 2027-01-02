@@ -17,8 +17,10 @@ final class DeloadDoseTests: XCTestCase {
     func testArmsLifter() throws { try assertDeload(lifterNamed: "four-day arms") }
     func testOwnerShapedLifter() throws { try assertDeload(lifterNamed: "owner-shaped") }
 
+    func testOwnerShapedLifterOnShortSleep() throws { try assertDeload(lifterNamed: "owner-shaped, 5-6 hours sleep") }
+
     func testEveryLifterHasACase() {
-        XCTAssertEqual(PlanningPersonaFixtures.lifters.count, 6, "Add a case above for each new lifter")
+        XCTAssertEqual(PlanningPersonaFixtures.lifters.count, 7, "Add a case above for each new lifter")
     }
 
     private func assertDeload(lifterNamed name: String) throws {

@@ -24,20 +24,11 @@ final class NewcomerExamplePlansTests: XCTestCase {
     /// The owner's shape, not the owner's data: five days, the same focus areas and kind of limits. Three
     /// versions show what short sleep and missing food logs each cost.
     func testOwnerShapedBlock() throws {
-        func owner(_ name: String, sleep: String, food: String) -> Lifter {
-            Lifter(name: name, days: 5,
-                   priorities: [("Upper Chest", "High", ["Push", "Upper"]), ("Lateral Deltoids", "High", ["Push", "Upper", "Arms"]),
-                                ("Core/Abs", "Medium", ["Upper", "Legs"])],
-                   painHistory: "Shoulder pain during neutral-grip overhead pressing.", nutritionAssessment: food,
-                   profile: Profile(trainingAge: TrainingExperienceOption.intermediate.rawValue,
-                                    equipmentAccess: EquipmentAccessOption.commercialGym.rawValue,
-                                    averageSleep: sleep, primaryGoal: goal(.recomposition)))
-        }
         let noFood = "No nutrition logs were recorded."
         try write("owner-shaped", [
-            owner("OWNER 1. short sleep, no food logs", sleep: "5-6 hours", food: noFood),
-            owner("OWNER 2. short sleep, food logged", sleep: "5-6 hours", food: ""),
-            owner("OWNER 3. good sleep, food logged", sleep: "8 hours", food: "")
+            PlanningPersonaFixtures.ownerShaped(sleep: "5-6 hours", food: noFood),
+            PlanningPersonaFixtures.ownerShaped(sleep: "5-6 hours"),
+            PlanningPersonaFixtures.ownerShaped(sleep: "8 hours")
         ])
     }
 

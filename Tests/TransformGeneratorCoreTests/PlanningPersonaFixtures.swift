@@ -31,8 +31,21 @@ enum PlanningPersonaFixtures {
         Lifter(name: "four-day arms", days: 4, priorities: [("Biceps", "High", ["Pull", "Arms"]), ("Triceps", "High", ["Push", "Arms"])]),
         Lifter(name: "owner-shaped", days: 5, priorities: [("Upper Chest", "High", ["Push", "Upper"]),
                                                            ("Lateral Deltoids", "High", ["Push", "Upper", "Arms"]),
-                                                           ("Core/Abs", "Medium", ["Upper", "Legs"])])
+                                                           ("Core/Abs", "Medium", ["Upper", "Legs"])]),
+        ownerShaped(sleep: "5-6 hours")
     ]
+
+    /// The owner's shape with the limits that go with it, which change the week: the plain "owner-shaped"
+    /// lifter above never showed a deload that left side delts at full volume.
+    static func ownerShaped(sleep: String, food: String = "") -> Lifter {
+        Lifter(name: "owner-shaped, \(sleep) sleep", days: 5,
+               priorities: [("Upper Chest", "High", ["Push", "Upper"]), ("Lateral Deltoids", "High", ["Push", "Upper", "Arms"]),
+                            ("Core/Abs", "Medium", ["Upper", "Legs"])],
+               painHistory: "Shoulder pain during neutral-grip overhead pressing.", nutritionAssessment: food,
+               profile: Profile(trainingAge: TrainingExperienceOption.intermediate.rawValue,
+                                equipmentAccess: EquipmentAccessOption.commercialGym.rawValue, averageSleep: sleep,
+                                primaryGoal: "\(GoalCategory.recomposition.rawValue) — \(GoalCategory.recomposition.defaultDetail)"))
+    }
 
     static func analysis(_ lifter: Lifter) -> BodyAnalysisResult {
         BodyAnalysisResult(

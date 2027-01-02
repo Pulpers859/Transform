@@ -446,8 +446,7 @@ extension ClaudeService {
 
         Programming constraints:
         - Exactly 7 days, dayNumber 1..7.
-        - 4-6 training days, 1-3 rest days. Choose the split based on the priority muscles and
-          region breakdown in the analysis — don't default.
+        - Training and rest days exactly as the Weekly Blueprint sets them.
         - Training days: exercises and set counts exactly as listed in the Pre-Selected Exercise Menu. Rest days: empty
           exercises array.
         - Do NOT target a session duration. The exercises and set counts are already fixed by the

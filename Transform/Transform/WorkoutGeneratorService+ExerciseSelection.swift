@@ -1995,8 +1995,7 @@ extension ClaudeService {
             )
             let rotation = blockRotationInput(history: exerciseHistory, blueprint: blueprint,
                                               dayIndex: allMenus.count, focusArea: focusIntent?.area,
-                                              previousWeekDay: previousWeekDays == nil ? nil : previousExercises,
-                                              isDeload: MesocyclePhase.isDeloadWeek(weekNumber))
+                                              previousWeekDay: previousWeekDays == nil ? nil : previousExercises)
             let catalog = applyHistoryFilters(
                 rawCatalog,
                 avoidedExercises: avoidedExercises,
@@ -2298,11 +2297,15 @@ extension ClaudeService {
             avoidedExercises: avoidedExercises
         )
         menuPlanningTrace?("lowerKneeAnchor", balancedMenus)
+        let unwanted = avoidedExercises.union(deprioritizedExercises)
         let heldMenus = MesocyclePhase.isDeloadWeek(weekNumber)
-            ? holdingLastWeeksLifts(balancedMenus, blueprint: blueprint, previousWeekDays: previousWeekDays ?? [],
-                                    excluding: avoidedExercises.union(deprioritizedExercises))
-            : balancedMenus
-        if MesocyclePhase.isDeloadWeek(weekNumber) { menuPlanningTrace?("deloadContinuity", heldMenus) }
+            ? restingFocusMuscles(
+                holdingLastWeeksLifts(balancedMenus, blueprint: blueprint, previousWeekDays: previousWeekDays ?? [], excluding: unwanted),
+                blueprint: blueprint, previousWeekDays: previousWeekDays ?? [], excluding: unwanted)
+            : completingWeekShape(
+                balancedMenus, blueprint: blueprint, weekNumber: weekNumber, previousWeekDays: previousWeekDays ?? [],
+                lockedPrefixCounts: lockedPrefixCounts, excluding: unwanted)
+        menuPlanningTrace?(MesocyclePhase.isDeloadWeek(weekNumber) ? "deloadContinuity" : "weekShape", heldMenus)
         // Last, so every movement any pass above appended is placed in the session by its role
         // rather than simply landing at the end of the day.
         let orderedMenus = reorderedMenusForSessionFlow(
@@ -4594,24 +4597,22 @@ extension ClaudeService {
     /// for this day. Days are matched by training style and by which occurrence of that style
     /// they are in the week, the same way `proceduralPreviousExercisesByStyle` matches weeks.
     ///
-    /// Only active once there is an earlier block. In weeks 2-4 (`previousWeekDay` given) the
-    /// reference is this block's previous week and nothing is swapped, which holds the block's
-    /// lineup fixed after week 1. The deload holds last week's lineup even in a first block:
-    /// planned afresh, it brought in lifts nobody had done that block (a first Nordic curl in the
-    /// week meant to shed soreness).
+    /// Swaps need an earlier block. In weeks 2-4 (`previousWeekDay` given) the reference is this
+    /// block's previous week and nothing is swapped, which holds the lineup after week 1. That
+    /// includes a first block: planned afresh, its week 2 traded a row for a pulldown after one
+    /// session, and its deload brought in lifts nobody had done.
     func blockRotationInput(
         history: ExerciseHistoryContext?,
         blueprint: ProgramBlueprint,
         dayIndex: Int,
         focusArea: String?,
-        previousWeekDay: [WorkoutExerciseResponse]? = nil,
-        isDeload: Bool = false
+        previousWeekDay: [WorkoutExerciseResponse]? = nil
     ) -> BlockRotationInput? {
         guard blueprint.dayPlans.indices.contains(dayIndex) else { return nil }
         let lastBlockDays = history?.recentBlockDaysByStyle.first
         if let previousWeekDay {
             // Weeks 2-4 never swap; with no matching day last week there is nothing to hold.
-            guard !previousWeekDay.isEmpty, isDeload || lastBlockDays != nil else { return nil }
+            guard !previousWeekDay.isEmpty else { return nil }
             return BlockRotationInput(
                 lineup: previousWeekDay.map { BlockExercise(name: $0.exerciseName, target: $0.muscleTarget) }
                     .filter { !reportedShoulderPainImplicates(exerciseName: $0.name, muscleTarget: $0.target,

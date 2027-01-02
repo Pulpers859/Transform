@@ -3662,6 +3662,13 @@ struct ProgressionSuggestion {
                     suggestedLoad: easyLoad
                 )
             }
+            if isBodyweight, WorkoutProgressionEngine.takesNoAddedWeight(exerciseName) {
+                return ProgressionSuggestion(
+                    icon: "arrow.up.circle.fill",
+                    text: "You own this rep range. Make it harder \(when): reach further and pause 2 seconds at the hardest point",
+                    color: TFColor.success
+                )
+            }
             if decision.workingSetCount > 0 && decision.ceilingSetCount < setSlots {
                 return ProgressionSuggestion(
                     icon: "arrow.up.circle.fill",

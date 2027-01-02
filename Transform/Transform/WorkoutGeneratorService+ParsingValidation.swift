@@ -524,6 +524,15 @@ extension ClaudeService {
     /// The deterministic menu owns weekly dosage, and the rep range of every lift with a logged
     /// one (`lockingRepRanges`). Claude supplies other reps, tempo, rest, and coaching prose; this projection keeps its structured payload on the planned set budget
     /// before scoring, so a model formatting deviation cannot trigger a paid correction pass.
+    /// The week's reps in reserve (2, 2, 1, 3). The AI may ask for an easier set, never a harder one:
+    /// it was given no number in week 1, and the app grades every logged set against this target.
+    /// Carries and timed work keep whatever the AI said. Pinned by WeekShapeTests.
+    func weeklyTargetRIR(_ suggested: Int?, reps: String, dayNumber: Int) -> Int? {
+        guard RepRange.parse(reps) != nil else { return suggested }
+        let week = proceduralTargetRIR(for: MesocyclePhase.weekNumber(forDayNumber: dayNumber))
+        return max(suggested ?? week, week)
+    }
+
     func applyingPreselectedSetPrescription(
         to days: [WorkoutDayResponse],
         menus: [[PreSelectedExercise]],
@@ -560,7 +569,7 @@ extension ClaudeService {
                         toSetCount: expected.prescribedSets
                     ),
                     muscleTarget: exercise.muscleTarget,
-                    targetRIR: exercise.targetRIR,
+                    targetRIR: weeklyTargetRIR(exercise.targetRIR, reps: expected.repRange ?? exercise.reps, dayNumber: dayNumber),
                     // Set-count reconciliation rewrites prose, not authorship.
                     coachingSource: exercise.coachingSource
                 )

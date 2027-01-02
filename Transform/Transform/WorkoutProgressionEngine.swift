@@ -526,6 +526,12 @@ enum WorkoutProgressionEngine {
         return markers.contains { lowered.contains($0) }
     }
 
+    /// Core lifts made harder by reach and pauses. "Add 2.5 lb" means nothing on an ab wheel.
+    static func takesNoAddedWeight(_ name: String) -> Bool {
+        let lowered = name.lowercased()
+        return ["ab wheel", "rollout", "dead bug", "plank", "bird dog"].contains { lowered.contains($0) }
+    }
+
     static func incrementLbs(forExerciseName name: String, override: Double = 0) -> Double {
         if override > 0 { return override }
         // Total barbell load changes by 5 lb (2.5 on each side); cable add-ons remain
