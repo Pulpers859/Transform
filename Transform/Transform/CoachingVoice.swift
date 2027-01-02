@@ -381,7 +381,7 @@ enum CoachingVoice {
             "Keep the working shoulder pressed down and let the arm sweep through a clean arc without a shrug."
         ],
         Key(pattern: .dip, equipment: .bodyweight): [
-            "Pick one torso angle and keep it for the whole set so the same muscles do the work on every rep.",
+            "Pick one amount of forward lean and keep it for the whole set so the same muscles work on every rep.",
             "Descend until the upper arms break parallel, then drive up without letting the shoulders roll forward."
         ],
         Key(pattern: .tricepExtension, equipment: .cable): [

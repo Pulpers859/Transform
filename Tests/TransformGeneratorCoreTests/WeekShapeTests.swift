@@ -130,6 +130,8 @@ final class WeekShapeTests: XCTestCase {
         XCTAssertEqual(names(result, "Pull"), pull.prefix(3).map(\.0) + ["Reverse Pec Deck", "Cable Rear Delt Fly", "EZ-Bar Curl"])
         XCTAssertEqual(names(result, "Arms").count, 5)
         XCTAssertFalse(names(result, "Arms").contains("EZ-Bar Curl"))
+        let roomy = try finished(legs: completeLegs, pull: Array(pull.prefix(5)), arms: arms)
+        XCTAssertEqual(names(roomy, "Pull"), pull.prefix(5).map(\.0) + ["EZ-Bar Curl"], "Biceps train twice a week")
     }
 
     func testTheThirdRearDeltLiftBecomesBackWorkOrGoes() throws {
@@ -140,6 +142,15 @@ final class WeekShapeTests: XCTestCase {
         let full = try finished(legs: completeLegs, upper: upperWithRow + [("Seated Cable Row", "Mid Back")],
                                 pull: Array(pull.prefix(2)) + rearDelts + curl)
         XCTAssertEqual(names(full, "Pull"), pull.prefix(2).map(\.0) + ["Reverse Pec Deck", "Cable Rear Delt Fly", "Barbell Curl"])
+    }
+
+    /// Two priorities of one level: the lifter's order decides the day, not a two-set difference.
+    func testSideDeltTargetDoesNotTakeUpperDayFromUpperChest() {
+        let intent = service.trainingIntentPlan(from: PlanningPersonaFixtures.analysis(
+            PlanningPersonaFixtures.ownerShaped(sleep: "5-6 hours")))
+        let blueprint = service.programBlueprint(for: intent, weekNumber: 1)
+        XCTAssertEqual(blueprint.priorityAllocations.prefix(2).map(\.directSetTarget), [10, 12], "Premise")
+        XCTAssertEqual(blueprint.dayPlans.first { style(blueprint, $0.dayIndex - 1) == "Upper" }?.focusArea, "Upper Chest")
     }
 
     // MARK: - Lifts swapped with "Prefer this in future workouts"

@@ -2002,13 +2002,18 @@ extension ClaudeService {
             let rotation = blockRotationInput(history: exerciseHistory, blueprint: blueprint,
                                               dayIndex: allMenus.count, focusArea: focusIntent?.area,
                                               previousWeekDay: previousWeekDays == nil ? nil : previousExercises)
+            // A rebuilt lineup already holds the lifter's saved choices in the right places. Ranking them
+            // up again here put a choice on a second day, over an unrelated lift; only the replaced
+            // originals still have to stay out of the open slots.
+            let replaced = rotation.map { Set(savedReplacements.keys).subtracting($0.lastBlock) } ?? []
+            let preferences = rotation == nil ? exerciseHistory?.preferredReplacements ?? [:] : [:]
             let catalog = applyHistoryFilters(
                 rawCatalog,
-                avoidedExercises: avoidedExercises,
+                avoidedExercises: avoidedExercises.union(replaced),
                 deprioritizedExercises: deprioritizedExercises,
                 weekNumber: weekNumber,
                 priorMesocycleExercises: exerciseHistory?.priorMesocycleExercises ?? [],
-                preferredReplacements: exerciseHistory?.preferredReplacements ?? [:],
+                preferredReplacements: preferences,
                 blockRotation: rotation
             )
             let focusPrimeCap = focusPrimeSlotCap(targetPrioritySlots: plan.targetPrioritySlots)
@@ -2073,11 +2078,11 @@ extension ClaudeService {
                 )
                 let generic = applyHistoryFilters(
                     rawGeneric,
-                    avoidedExercises: avoidedExercises,
+                    avoidedExercises: avoidedExercises.union(replaced),
                     deprioritizedExercises: deprioritizedExercises,
                     weekNumber: weekNumber,
                     priorMesocycleExercises: exerciseHistory?.priorMesocycleExercises ?? [],
-                    preferredReplacements: exerciseHistory?.preferredReplacements ?? [:],
+                    preferredReplacements: preferences,
                     blockRotation: rotation
                 )
                 for candidate in generic where selected.count < 5 {

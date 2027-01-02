@@ -94,11 +94,11 @@ final class OwnerPlanningReplayTests: XCTestCase {
         let originalBack = rowSummary(original.menus, blueprint: original.blueprint)
         // The week arrives balanced since SHAPE-001 puts a row on Upper and keeps one on Pull; before
         // it, this was 6 overhead and 2 rowing sets, repaired afterwards by the row finalizer.
-        XCTAssertEqual(originalBack.verticalSets, 3)
+        XCTAssertEqual(originalBack.verticalSets, 5)
         XCTAssertEqual(originalBack.rowingSets, 5)
         XCTAssertEqual(delivered.roleFloorAdmission, .admitted)
         let fundedBack = rowSummary(delivered.menus, blueprint: delivered.blueprint)
-        XCTAssertEqual(fundedBack.verticalSets, 3)
+        XCTAssertEqual(fundedBack.verticalSets, 5)
         XCTAssertEqual(fundedBack.rowingSets, 5)
         XCTAssertEqual(rowFinalization.plan.menus.map(\.count), original.menus.map(\.count))
         XCTAssertEqual(rowFinalization.plan.menus.map { $0.map(\.prescribedSets) }, original.menus.map { $0.map(\.prescribedSets) })
@@ -110,15 +110,15 @@ final class OwnerPlanningReplayTests: XCTestCase {
             }
         }
         XCTAssertEqual(changes, [])
-        XCTAssertTrue(delivered.menus.joined().contains { $0.exerciseName == "Single-Arm Dumbbell Row" })
+        XCTAssertTrue(delivered.menus[4].contains { $0.exerciseName == "Lat Pulldown" })
         guard case .dosePreserved = service.compareAllocatedDoseOnly(delivered.menus, baseline: original.menus,
             blueprint: original.blueprint, weekNumber: 1) else {
             return XCTFail("A row improvement must preserve complete-plan dose")
         }
         XCTAssertEqual(pressdownResult.decision, .consolidated(day: 5, removed: "Rope Triceps Pressdown"))
-        // A row moved from Pull to a full Upper day, in place of its rear-delt lift (SHAPE-001).
+        // Upper has its own row, in place of a rear-delt lift (SHAPE-001).
         XCTAssertEqual(delivered.menus.map(\.count), [6, 6, 0, 6, 5, 5, 0])
-        XCTAssertTrue(delivered.menus[0].contains { $0.exerciseName == "Chest-Supported Row" })
+        XCTAssertTrue(delivered.menus[0].contains { $0.exerciseName == "Seated Cable Row" })
         let expectedReceipts = delivered.menus.indices.flatMap { day in
             delivered.menus[day].indices.map { slot in
                 let item = delivered.menus[day][slot]

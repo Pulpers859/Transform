@@ -183,29 +183,31 @@ extension ClaudeService {
             if let replaced { updated[upper][replaced] = added } else { updated[upper].append(added) }
         }
 
-        // Pull day, only as a block starts. A third lift for the rear delts alone gives way to what the
-        // day is short of: a curl, moved from a six-lift Arms day, then a back lift, or else nothing.
+        // Pull day, only as a block starts. Without a curl it takes one from a six-lift Arms day, so the
+        // biceps train twice a week. A third lift for the rear delts alone gives way to that curl, then to
+        // a back lift, or else goes.
         if lastWeek.isEmpty, !rearDeltsAreFocus {
             for day in updated.indices where style(day) == "Pull" {
                 let rearDelts = updated[day].indices.filter { isRearDeltOnly(updated[day][$0]) }
-                guard rearDelts.count >= 3,
-                      let extra = rearDelts.last(where: { $0 >= locked(day) && !isChosen(updated[day][$0]) }) else { continue }
+                let extra = rearDelts.count >= 3
+                    ? rearDelts.last(where: { $0 >= locked(day) && !isChosen(updated[day][$0]) }) : nil
                 func curls(_ other: Int) -> [Int] {
                     updated[other].indices.filter { trains("biceps", updated[other][$0].exerciseName, updated[other][$0].muscleTarget) }
                 }
-                if curls(day).isEmpty,
+                if curls(day).isEmpty, extra != nil || updated[day].count <= 5,
                    let arms = updated.indices.first(where: { style($0) == "Arms" && updated[$0].count > 5 && curls($0).count >= 2 }),
                    let curl = curls(arms).last(where: { index in
                        index >= locked(arms) && dayPatternCapAllows(
                            candidateName: updated[arms][index].exerciseName, candidateTarget: updated[arms][index].muscleTarget,
                            in: pairs(updated[day], without: extra))
                    }) {
-                    updated[day][extra] = updated[arms].remove(at: curl)
-                } else if weeklyBackLifts() <= 3, let lift = firstFit(
+                    let moved = updated[arms].remove(at: curl)
+                    if let extra { updated[day][extra] = moved } else { updated[day].append(moved) }
+                } else if let extra, weeklyBackLifts() <= 3, let lift = firstFit(
                     [("Lat Pulldown", "Lats"), ("Seated Cable Row", "Mid Back"), ("Machine Lat Pulldown", "Lats"), ("Machine Row", "Mid Back")],
                     day: day, without: extra) {
                     updated[day][extra] = slot(lift.name, lift.target)
-                } else if updated[day].count > 5 {
+                } else if let extra, updated[day].count > 5 {
                     updated[day].remove(at: extra)
                 }
             }
@@ -214,9 +216,9 @@ extension ClaudeService {
         // Two versions of one lift in a day are one lift done twice: the cable raise is already done with
         // the cable behind the back, a rope and a V-bar press the same way, and so do two face pulls. Only as
         // a block starts.
-        // Arms day is left to `finalizePressdownReduction`.
+        // A six-lift Arms day is left to `finalizePressdownReduction`, which drops one instead.
         if lastWeek.isEmpty {
-            for day in updated.indices where style(day) != "Arms" {
+            for day in updated.indices where style(day) != "Arms" || updated[day].count <= 5 {
                 // The later of the two changes, unless it is the one the lifter chose.
                 func extra(of isTwin: (String) -> Bool) -> Int? {
                     let found = updated[day].indices.filter { isTwin(updated[day][$0].exerciseName.lowercased()) }

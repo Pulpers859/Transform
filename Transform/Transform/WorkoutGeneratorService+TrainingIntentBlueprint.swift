@@ -1000,19 +1000,24 @@ extension ClaudeService {
         allocations: [BlueprintPriorityAllocation],
         usageCounts: [String: Int]
     ) -> BlueprintPriorityAllocation? {
-        allocations
-            .filter { allocation in
+        // Equal claims go to the higher level, then to the lifter's own order. Set targets used to decide,
+        // so a two-set change for side delts moved most of the week's chest pressing onto one day.
+        allocations.enumerated()
+            .filter { _, allocation in
                 allocationPrefersStyle(allocation, style)
                     && usageCounts[allocation.area, default: 0] < allocation.targetFrequency
             }
-            .sorted { lhs, rhs in
+            .sorted { left, right in
+                let (lhs, rhs) = (left.element, right.element)
                 let lhsUsage = usageCounts[lhs.area, default: 0]
                 let rhsUsage = usageCounts[rhs.area, default: 0]
                 if lhsUsage != rhsUsage { return lhsUsage < rhsUsage }
                 if lhs.targetFrequency != rhs.targetFrequency { return lhs.targetFrequency > rhs.targetFrequency }
-                return lhs.directSetTarget > rhs.directSetTarget
+                let levels = (priorityScore(for: lhs.priorityLevel), priorityScore(for: rhs.priorityLevel))
+                if levels.0 != levels.1 { return levels.0 > levels.1 }
+                return left.offset < right.offset
             }
-            .first
+            .first?.element
     }
 
     /// Per-focus-day slot count for one priority, applied to every focus day.
