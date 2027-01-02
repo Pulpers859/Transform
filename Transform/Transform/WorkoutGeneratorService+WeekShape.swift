@@ -219,10 +219,17 @@ extension ClaudeService {
         // A six-lift Arms day is left to `finalizePressdownReduction`, which drops one instead.
         if lastWeek.isEmpty {
             for day in updated.indices where style(day) != "Arms" || updated[day].count <= 5 {
-                // The later of the two changes, unless it is the one the lifter chose.
+                // Never the one the lifter chose. First a lift no other day has, so the week does not
+                // gain a lift it cannot pay for: week 2 would drop it again. Then the later one.
                 func extra(of isTwin: (String) -> Bool) -> Int? {
                     let found = updated[day].indices.filter { isTwin(updated[day][$0].exerciseName.lowercased()) }
-                    return found.count >= 2 ? found.last(where: { !isChosen(updated[day][$0]) }) : nil
+                    guard found.count >= 2 else { return nil }
+                    let free = found.filter { !isChosen(updated[day][$0]) }
+                    return free.last(where: { index in
+                        !updated.indices.contains { other in
+                            other != day && updated[other].contains { $0.exerciseName == updated[day][index].exerciseName }
+                        }
+                    }) ?? free.last
                 }
                 let twins: [(isTwin: (String) -> Bool, options: [String])] = [
                     ({ $0 == "cable lateral raise" || $0 == "behind-the-back cable lateral raise" },
@@ -234,7 +241,12 @@ extension ClaudeService {
                     guard let index = extra(of: isTwin) else { continue }
                     let target = updated[day][index].muscleTarget
                     guard let option = firstFit(options.map { (name: $0, target: target) }, day: day, without: index) else { continue }
-                    updated[day][index] = slot(option.name, option.target)
+                    var trial = updated
+                    trial[day][index] = slot(option.name, option.target)
+                    guard maintenanceSlotBudgetsAreFeasible(existingMenus: trial, selectedToday: [], blueprint: blueprint)
+                            || !maintenanceSlotBudgetsAreFeasible(existingMenus: updated, selectedToday: [], blueprint: blueprint)
+                    else { continue }
+                    updated = trial
                 }
             }
         }
@@ -322,6 +334,9 @@ extension ClaudeService {
         excluding excludedKeys: Set<String>
     ) -> [[PreSelectedExercise]] {
         func key(_ name: String) -> String { ExerciseWeightEntry.canonicalLookupKey(name) }
+        func primaryAreas(_ name: String, _ target: String) -> Set<String> {
+            Set(exerciseMetadata(forExerciseName: name, muscleTarget: target).primaryAreas.map(normalizedPriorityText))
+        }
         let lastWeek = previousWeekDays.flatMap(\.exercises)
         let lastWeekKeys = Set(lastWeek.map { key($0.exerciseName) })
         let focus = blueprint.priorityAllocations.filter { $0.priorityLevel.lowercased() == "high" }.map(\.area)
@@ -351,7 +366,15 @@ extension ClaudeService {
                             && !reportedShoulderPainImplicates(exerciseName: lift.exerciseName, muscleTarget: lift.muscleTarget,
                                                                injuryRiskFocus: blueprint.injuryRiskFocus)
                     }
-                    if let lift = options.first(where: { !planned.contains(key($0.exerciseName)) }) ?? options.first {
+                    // The muscle the deload has cut most, a lift not planned yet first. Taking simply the
+                    // first put a third triceps lift on Arms day and left triceps at a full week's sets.
+                    func setsCut(_ lift: WorkoutExerciseResponse) -> Int {
+                        let areas = primaryAreas(lift.exerciseName, lift.muscleTarget)
+                        let last = lastWeek.filter { primaryAreas($0.exerciseName, $0.muscleTarget) == areas }.reduce(0) { $0 + $1.sets }
+                        return last - 2 * updated.joined().filter { primaryAreas($0.exerciseName, $0.muscleTarget) == areas }.count
+                    }
+                    let fresh = options.filter { !planned.contains(key($0.exerciseName)) }
+                    if let lift = (fresh.isEmpty ? options : fresh).max(by: { setsCut($0) < setsCut($1) }) {
                         swap = (day, index, lift)
                     }
                 }

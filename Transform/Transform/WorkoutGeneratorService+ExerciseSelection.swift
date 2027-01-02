@@ -2236,11 +2236,17 @@ extension ClaudeService {
         // Optional value snapshots locate the first planning pass that changes a menu.
         // Observers do not participate in any selection or allocation decision.
         menuPlanningTrace?("initialSelection", allMenus)
+        // Every pass below may add a lift it has not seen this week, and a lift the lifter replaced for
+        // good is exactly that. It stays out while its replacement is planned.
+        let plannedKeys = Set(allMenus.joined().map { ExerciseWeightEntry.canonicalLookupKey($0.exerciseName) })
+        let notForRepairs = avoidedExercises.union(savedReplacements.filter { original, choice in
+            !plannedKeys.contains(original) && plannedKeys.contains(ExerciseWeightEntry.canonicalLookupKey(choice))
+        }.keys)
         let coverageCompleteMenus = enforceBaselineMuscleCoverage(
             allMenus,
             blueprint: blueprint,
             trainingIntent: trainingIntent,
-            avoidedExercises: avoidedExercises,
+            avoidedExercises: notForRepairs,
             maximumExercisesPerDay: maximumExercisesPerDay
         )
         menuPlanningTrace?("baselineCoverage", coverageCompleteMenus)
@@ -2249,7 +2255,7 @@ extension ClaudeService {
             blueprint: blueprint,
             trainingIntent: trainingIntent,
             weekNumber: weekNumber,
-            avoidedExercises: avoidedExercises,
+            avoidedExercises: notForRepairs,
             maximumExercisesPerDay: maximumExercisesPerDay
         )
         menuPlanningTrace?("priorityFeasibility", feasibilityCompleteMenus)
@@ -2264,7 +2270,7 @@ extension ClaudeService {
                 finalCoverageMenus,
                 blueprint: blueprint,
                 trainingIntent: trainingIntent,
-                avoidedExercises: avoidedExercises,
+                avoidedExercises: notForRepairs,
                 allowReplacements: false,
                 maximumExercisesPerDay: maximumExercisesPerDay
             )
@@ -2290,7 +2296,7 @@ extension ClaudeService {
             blueprint: blueprint,
             trainingIntent: trainingIntent,
             weekNumber: weekNumber,
-            avoidedExercises: avoidedExercises,
+            avoidedExercises: notForRepairs,
             lockedPrefixCounts: lockedPrefixCounts,
             maximumExercisesPerDay: maximumExercisesPerDay
         )
@@ -2299,7 +2305,7 @@ extension ClaudeService {
             rowCompleteMenus,
             blueprint: blueprint,
             weekNumber: weekNumber,
-            avoidedExercises: avoidedExercises,
+            avoidedExercises: notForRepairs,
             maximumExercisesPerDay: maximumExercisesPerDay
         )
         menuPlanningTrace?("maintenanceBreadth", breadthCompleteMenus)
@@ -2307,7 +2313,7 @@ extension ClaudeService {
             breadthCompleteMenus,
             blueprint: blueprint,
             trainingIntent: trainingIntent,
-            avoidedExercises: avoidedExercises
+            avoidedExercises: notForRepairs
         )
         menuPlanningTrace?("lowerKneeAnchor", balancedMenus)
         let unwanted = avoidedExercises.union(deprioritizedExercises)
@@ -4678,7 +4684,9 @@ extension ClaudeService {
         return BlockRotationInput(
             lineup: last,
             blockBefore: Set((previousBlock.map { day(in: $0) } ?? []).map(\.key)),
-            lastBlockAnyDay: everyDay(in: lastBlock),
+            // The choices too, so an earlier day's swap does not take one as "new" before its own day.
+            lastBlockAnyDay: everyDay(in: lastBlock).union(
+                everyDay(in: lastBlock).compactMap { replacements[$0].map(ExerciseWeightEntry.canonicalLookupKey) }),
             blockBeforeAnyDay: everyDay(in: previousBlock),
             focusArea: focusArea,
             protectedKeys: Set(history.preferredReplacements.values.map(ExerciseWeightEntry.canonicalLookupKey)),

@@ -19,6 +19,18 @@ final class DeloadDoseTests: XCTestCase {
 
     func testOwnerShapedLifterOnShortSleep() throws { try assertDeload(lifterNamed: "owner-shaped, 5-6 hours sleep") }
 
+    /// The lift that takes a focus muscle's place must not keep another muscle at full volume: triceps
+    /// stayed at 8 sets while biceps fell from 6 to 2.
+    func testTheDeloadRestsTricepsToo() {
+        for food in ["", "No nutrition logs were recorded."] {
+            let weeks = PlanningPersonaFixtures.block(PlanningPersonaFixtures.ownerShaped(sleep: "5-6 hours", food: food), service: service)
+            func triceps(_ week: Int) -> Double {
+                weeks[week].days.flatMap(\.exercises).reduce(0) { $0 + service.directSetCredit(for: $1, area: "Triceps") }
+            }
+            XCTAssertLessThan(triceps(3), triceps(2), "food: \(food)")
+        }
+    }
+
     func testEveryLifterHasACase() {
         XCTAssertEqual(PlanningPersonaFixtures.lifters.count, 7, "Add a case above for each new lifter")
     }

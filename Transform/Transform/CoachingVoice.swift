@@ -509,7 +509,7 @@ enum CoachingVoice {
             "Pause briefly at full extension before lowering under control."
         ],
         .calfRaise: [
-            "Take a full stretch at the bottom, hold it for a beat, then rise without bouncing.",
+            "Take a full stretch at the bottom of every rep, then rise without bouncing.",
             "Keep the knee angle constant so the calf works through the whole range."
         ],
         .core: [

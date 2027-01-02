@@ -163,7 +163,7 @@ final class BlockRotationEvidenceTests: XCTestCase {
                            "Block \(block + 1) repeats block \(block) exactly")
         }
         for (block, count) in weekOneToTwoNew.enumerated() {
-            XCTAssertLessThanOrEqual(count, 2, "Block \(block + 1) changed \(count) exercises between week 1 and week 2")
+            XCTAssertEqual(count, 0, "Block \(block + 1) changed \(count) exercises between week 1 and week 2")
         }
 
         let blueprint = try XCTUnwrap(blockWeekTwoBlueprint)

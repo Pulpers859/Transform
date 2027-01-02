@@ -134,10 +134,11 @@ final class OwnerPlanningReplayTests: XCTestCase {
         // Names are checked above; the swap must not change any slot's funding reason.
         XCTAssertEqual(publishedFunding.map(\.rejection), pressdownResult.receipts.map(\.rejection))
         XCTAssertEqual(delivered.menus[3].first { $0.exerciseName == "Rope Triceps Pressdown" }?.prescribedSets, 2)
-        XCTAssertEqual(delivered.menus[5].first { $0.exerciseName == "V-Bar Pressdown" }?.prescribedSets, 2)
+        XCTAssertEqual(delivered.menus[5].filter { $0.exerciseName.contains("Pressdown") }.count, 1)
+        XCTAssertLessThanOrEqual(Set(delivered.menus.joined().filter { $0.muscleTarget == "Triceps" }.map(\.exerciseName)).count, 3,
+            "A fourth triceps lift would be dropped again in week 2")
         XCTAssertTrue(delivered.menus[4].contains { $0.muscleTarget == "Biceps" })
         XCTAssertEqual(delivered.menus[5].first { $0.exerciseName == "Cable Kickback" }?.prescribedSets, 2)
-        XCTAssertFalse(delivered.menus[5].contains { $0.exerciseName == "Rope Triceps Pressdown" })
         let repeatedConsolidation = service.finalizePressdownReduction(pressdownResult.plan, trainingIntent: intent,
             baselineMessages: ["unchanged marker"], baselineReceipts: [], collectFunding: false)
         XCTAssertEqual(repeatedConsolidation.decision, .search(.noRedundancy))

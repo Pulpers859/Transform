@@ -201,6 +201,28 @@ final class WeekShapeTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(checked, 4, "Premise")
     }
 
+    /// The coverage passes look for a lift not used yet this week, and a replaced one is exactly that.
+    func testAReplacedLiftStaysOutOfTheNextBlock() {
+        let lifter = PlanningPersonaFixtures.ownerShaped(sleep: "8 hours")
+        let intent = service.trainingIntentPlan(from: PlanningPersonaFixtures.analysis(lifter))
+        let week3 = PlanningPersonaFixtures.block(lifter, service: service, weeks: 3)[2]
+        XCTAssertTrue(week3.names.contains("Machine Lateral Raise"), "Premise")
+        var last: [String: [[ClaudeService.BlockExercise]]] = [:]
+        for day in week3.menus.indices where !week3.menus[day].isEmpty {
+            last[style(week3.blueprint, day), default: []].append(
+                week3.menus[day].map { .init(name: $0.exerciseName, target: $0.muscleTarget) })
+        }
+        let plan = service.preSelectedExercisePlan(
+            for: service.programBlueprint(for: intent, weekNumber: 1), trainingIntent: intent, weekNumber: 1,
+            previousWeekDays: nil,
+            exerciseHistory: .init(painExercises: [], equipmentSkipExercises: [], priorMesocycleExercises: [], mesocycleIndex: 1,
+                                   preferredReplacements: saved("Machine Lateral Raise", "Dumbbell Lateral Raise"),
+                                   recentBlockDaysByStyle: [last]))
+        let names = plan.menus.joined().map(\.exerciseName)
+        XCTAssertFalse(names.contains("Machine Lateral Raise"))
+        XCTAssertTrue(names.contains("Dumbbell Lateral Raise"))
+    }
+
     func testSavedChoicesFollowAChainAndDropWhatTheLifterLeavesOut() {
         func usable(_ saved: [String: String], pain: Set<String> = []) -> [String: String] {
             service.usableReplacements(.init(painExercises: pain, equipmentSkipExercises: [], priorMesocycleExercises: [],

@@ -52,7 +52,7 @@ enum RecoveryTier: String, Codable {
     /// Fresh data, adequate sleep: full evidence-band volume targets.
     case ready
     /// Chronic mild shortfall or high variability: priority set targets capped at the
-    /// midpoint of their evidence band; maintenance uses its constrained ceiling.
+    /// midpoint of their evidence band (side delts at the top); maintenance uses its constrained ceiling.
     case constrained
     /// Acute restriction (or post-call): priority set targets capped at the bottom of
     /// their evidence band, cut taken from back-off/accessory hard-set exposure;
