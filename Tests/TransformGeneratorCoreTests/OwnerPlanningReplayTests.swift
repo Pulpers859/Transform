@@ -142,14 +142,9 @@ final class OwnerPlanningReplayTests: XCTestCase {
             baselineMessages: [], baselineReceipts: [], collectFunding: false)
         XCTAssertEqual(repeatedRowCheck.decision, "already balanced")
         XCTAssertEqual(snapshot(repeatedRowCheck.plan.menus), snapshot(delivered.menus))
-        // Exercise the no-row append path with the same complete week. Removing its row
-        // leaves five Pull exercises, rather than the impossible sparse former fixture.
-        let rowDay = try XCTUnwrap(original.menus.indices.first { day in
-            original.menus[day].contains { $0.exerciseName == "Chest-Supported Row" }
-        })
-        var noRow = original.menus
-        noRow[rowDay].removeAll { $0.exerciseName == "Chest-Supported Row" }
-        XCTAssertEqual(noRow[rowDay].count, 5)
+        // Exercise the no-row append path with the same complete week, without either of its rows.
+        let noRow = original.menus.map { $0.filter { !service.horizontalPullPatterns.contains($0.movementPattern) } }
+        XCTAssertEqual(noRow.joined().count, original.menus.joined().count - 2)
         let rowCandidates = service.metadataFocusExerciseCatalog(for: "back").filter {
             service.horizontalPullPatterns.contains(service.exerciseMetadata(forExerciseName: $0.name,
                 muscleTarget: $0.target).movementPattern)

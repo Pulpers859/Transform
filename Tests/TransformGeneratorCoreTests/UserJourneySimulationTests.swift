@@ -1716,7 +1716,7 @@ final class UserJourneySimulationTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(attempted, 0, "The experiment must exercise real duplicate sessions")
-        XCTAssertGreaterThan(lumbarTrials, 0, "Do not silently skip the prior lumbar-persona regression")
+        XCTAssertEqual(lumbarTrials, 0, "Its Push day's two pressdowns are now split as the block starts (SHAPE-001)")
         XCTAssertGreaterThan(dosePreserved, 0, "At least one full-week alternative must preserve dose")
         XCTAssertGreaterThan(qualified, 0, "Exercise the complete trial decision, not just separate checks")
         XCTAssertGreaterThan(searchProposals, 0, "Bounded search must propose a real full-week alternative")
