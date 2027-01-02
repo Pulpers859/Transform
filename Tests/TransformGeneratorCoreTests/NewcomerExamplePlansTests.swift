@@ -8,11 +8,38 @@ import XCTest
 ///
 /// Training days and focus muscles come from the photo analysis in the app; here they are typed in.
 /// Writes one file per test into TRANSFORM_EXAMPLE_PLANS_DIR when set.
+///
+/// The newcomer plans are shelved (owner, 2027-01-02: the app is only theirs for now) and run only with
+/// TRANSFORM_NEWCOMER_PLANS set. The owner-shaped block always runs: it is what the scorecard reads.
 @MainActor
 final class NewcomerExamplePlansTests: XCTestCase {
     private typealias Lifter = PlanningPersonaFixtures.Lifter
     private typealias Profile = PlanningPersonaFixtures.Profile
     private let service = ClaudeService.shared
+
+    private func requireNewcomerPlans() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TRANSFORM_NEWCOMER_PLANS"] != nil, "Shelved 2027-01-02")
+    }
+
+    /// The owner's shape, not the owner's data: five days, the same focus areas and kind of limits. Three
+    /// versions show what short sleep and missing food logs each cost.
+    func testOwnerShapedBlock() throws {
+        func owner(_ name: String, sleep: String, food: String) -> Lifter {
+            Lifter(name: name, days: 5,
+                   priorities: [("Upper Chest", "High", ["Push", "Upper"]), ("Lateral Deltoids", "High", ["Push", "Upper", "Arms"]),
+                                ("Core/Abs", "Medium", ["Upper", "Legs"])],
+                   painHistory: "Shoulder pain during neutral-grip overhead pressing.", nutritionAssessment: food,
+                   profile: Profile(trainingAge: TrainingExperienceOption.intermediate.rawValue,
+                                    equipmentAccess: EquipmentAccessOption.commercialGym.rawValue,
+                                    averageSleep: sleep, primaryGoal: goal(.recomposition)))
+        }
+        let noFood = "No nutrition logs were recorded."
+        try write("owner-shaped", [
+            owner("OWNER 1. short sleep, no food logs", sleep: "5-6 hours", food: noFood),
+            owner("OWNER 2. short sleep, food logged", sleep: "5-6 hours", food: ""),
+            owner("OWNER 3. good sleep, food logged", sleep: "8 hours", food: "")
+        ])
+    }
 
     private func goal(_ category: GoalCategory) -> String { "\(category.rawValue) — \(category.defaultDetail)" }
 
@@ -25,6 +52,7 @@ final class NewcomerExamplePlansTests: XCTestCase {
     }
 
     func testBeginners() throws {
+        try requireNewcomerPlans()
         try write("beginners", [
             newcomer,
             Lifter(name: "B. Man, 22, beginner, 4 days, only dumbbells and a bench at home, muscle gain", days: 4,
@@ -42,6 +70,7 @@ final class NewcomerExamplePlansTests: XCTestCase {
     }
 
     func testLimitedEquipmentAndTime() throws {
+        try requireNewcomerPlans()
         try write("equipment-and-time", [
             Lifter(name: "D. Parent, 41, novice, wants 3 days, bands and bodyweight only, fat loss, sleeps 5-6 hours", days: 4,
                    priorities: [("Core/Abs", "High", ["Upper", "Legs"]), ("Glutes", "Medium", ["Legs", "Lower"])],
@@ -65,6 +94,7 @@ final class NewcomerExamplePlansTests: XCTestCase {
     }
 
     func testExperiencedLifters() throws {
+        try requireNewcomerPlans()
         try write("experienced", [
             Lifter(name: "G. Man, 31, advanced, 6 days, full gym, muscle gain", days: 6,
                    priorities: [("Lats", "High", ["Pull", "Upper"]), ("Lateral Deltoids", "High", ["Push", "Upper", "Arms"]),
@@ -89,6 +119,7 @@ final class NewcomerExamplePlansTests: XCTestCase {
 
     /// One person, one Settings answer changed at a time: does week 1 change? Recorded, not asserted.
     func testWhichProfileAnswersChangeTheWeek() throws {
+        try requireNewcomerPlans()
         func week(_ edit: (inout Lifter) -> Void) -> [String] {
             var person = newcomer
             edit(&person)

@@ -12,6 +12,7 @@ enum PlanningPersonaFixtures {
         /// Switched off under the pain note in Settings.
         var leftOut: [String] = []
         var writtenInjuryNotes = ""
+        var nutritionAssessment = ""
         var profile = Profile()
     }
 
@@ -35,7 +36,7 @@ enum PlanningPersonaFixtures {
 
     static func analysis(_ lifter: Lifter) -> BodyAnalysisResult {
         BodyAnalysisResult(
-            overallAssessment: "Synthetic lifter.", trainingAssessment: "", nutritionAssessment: "",
+            overallAssessment: "Synthetic lifter.", trainingAssessment: "", nutritionAssessment: lifter.nutritionAssessment,
             recoveryRiskAssessment: "", adherenceAssessment: "", analysisLimitations: "",
             inputContext: AnalysisInputContext(
                 profile: AnalysisProfileSnapshot(
