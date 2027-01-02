@@ -115,9 +115,14 @@ final class OwnerPlanningReplayTests: XCTestCase {
             blueprint: original.blueprint, weekNumber: 1) else {
             return XCTFail("A row improvement must preserve complete-plan dose")
         }
-        XCTAssertEqual(pressdownResult.decision, .consolidated(day: 5, removed: "Rope Triceps Pressdown"))
+        // Pull takes a curl from Arms, and a five-lift Arms day splits its two pressdowns (SHAPE-001), so
+        // the finalizer has nothing to do. Its own rules are checked on the week it used to receive.
+        XCTAssertEqual(pressdownResult.decision, .search(.noRedundancy))
+        let crowded = crowdedArms(pressdownInput)
+        XCTAssertEqual(service.finalizePressdownReduction(crowded, trainingIntent: intent, baselineMessages: [],
+            baselineReceipts: [], collectFunding: false).decision, .consolidated(day: 5, removed: "Rope Triceps Pressdown"))
         // Upper has its own row, in place of a rear-delt lift (SHAPE-001).
-        XCTAssertEqual(delivered.menus.map(\.count), [6, 6, 0, 6, 5, 5, 0])
+        XCTAssertEqual(delivered.menus.map(\.count), [6, 6, 0, 6, 6, 5, 0])
         XCTAssertTrue(delivered.menus[0].contains { $0.exerciseName == "Seated Cable Row" })
         let expectedReceipts = delivered.menus.indices.flatMap { day in
             delivered.menus[day].indices.map { slot in
@@ -128,8 +133,9 @@ final class OwnerPlanningReplayTests: XCTestCase {
         XCTAssertEqual(publishedFunding.map { "\($0.dayIndex)|\($0.exerciseIndex)|\($0.exerciseName)|\($0.muscleTarget)|\($0.prescribedSets)" }, expectedReceipts)
         // Names are checked above; the swap must not change any slot's funding reason.
         XCTAssertEqual(publishedFunding.map(\.rejection), pressdownResult.receipts.map(\.rejection))
-        XCTAssertEqual(delivered.menus[3].first { $0.exerciseName == "Rope Triceps Pressdown" }?.prescribedSets, 3)
-        XCTAssertEqual(delivered.menus[5].first { $0.exerciseName == "V-Bar Pressdown" }?.prescribedSets, 3)
+        XCTAssertEqual(delivered.menus[3].first { $0.exerciseName == "Rope Triceps Pressdown" }?.prescribedSets, 2)
+        XCTAssertEqual(delivered.menus[5].first { $0.exerciseName == "V-Bar Pressdown" }?.prescribedSets, 2)
+        XCTAssertTrue(delivered.menus[4].contains { $0.muscleTarget == "Biceps" })
         XCTAssertEqual(delivered.menus[5].first { $0.exerciseName == "Cable Kickback" }?.prescribedSets, 2)
         XCTAssertFalse(delivered.menus[5].contains { $0.exerciseName == "Rope Triceps Pressdown" })
         let repeatedConsolidation = service.finalizePressdownReduction(pressdownResult.plan, trainingIntent: intent,
@@ -137,7 +143,7 @@ final class OwnerPlanningReplayTests: XCTestCase {
         XCTAssertEqual(repeatedConsolidation.decision, .search(.noRedundancy))
         XCTAssertEqual(snapshot(repeatedConsolidation.plan.menus), snapshot(pressdownResult.plan.menus))
         XCTAssertEqual(repeatedConsolidation.messages, ["unchanged marker"])
-        try checkConsolidationProtections(baseline: pressdownInput, intent: intent)
+        try checkConsolidationProtections(baseline: crowded, intent: intent)
         let repeatedRowCheck = service.finalizeRowBalance(delivered, trainingIntent: intent,
             baselineMessages: [], baselineReceipts: [], collectFunding: false)
         XCTAssertEqual(repeatedRowCheck.decision, "already balanced")
@@ -221,7 +227,7 @@ final class OwnerPlanningReplayTests: XCTestCase {
         let rowTrials = rowingTrials(baseline: deliveredBaseline, intent: intent, analysis: analysis)
         XCTAssertLessThanOrEqual(rowTrials.count, 3)
         let rowBaseline = rowSummary(deliveredBaseline.menus, blueprint: deliveredBaseline.blueprint)
-        let consolidationTrials = try pressdownConsolidationTrials(baseline: pressdownInput,
+        let consolidationTrials = try pressdownConsolidationTrials(baseline: crowded,
             intent: intent, analysis: analysis)
         if rowBaseline.verticalSets > rowBaseline.rowingSets {
             XCTAssertFalse(rowTrials.isEmpty, "A vertical-heavy back plan must exercise at least one diagnostic proposal, including zero-row plans")
@@ -257,6 +263,23 @@ final class OwnerPlanningReplayTests: XCTestCase {
     private func snapshot(_ menus: [[ClaudeService.PreSelectedExercise]]) -> [[MenuEvidence]] {
         menus.map { $0.map { MenuEvidence(exerciseName: $0.exerciseName, muscleTarget: $0.muscleTarget,
             movementPattern: $0.movementPattern, role: $0.role.rawValue, prescribedSets: $0.prescribedSets) } }
+    }
+
+    /// The same week as it was planned before Pull day got a curl: six lifts on Arms, two of them pressdowns.
+    private func crowdedArms(_ plan: ClaudeService.SubstitutionPlanningBaseline) -> ClaudeService.SubstitutionPlanningBaseline {
+        var menus = plan.menus
+        menus[4].removeAll { $0.muscleTarget == "Biceps" }
+        menus[5] = [("Dumbbell Lateral Raise", "Lateral Deltoids", 3), ("Bayesian Cable Curl", "Biceps", 3),
+                    ("V-Bar Pressdown", "Triceps", 2), ("Cable Kickback", "Triceps", 2), ("EZ-Bar Curl", "Biceps", 3),
+                    ("Rope Triceps Pressdown", "Triceps", 2)].map { name, target, sets in
+            ClaudeService.PreSelectedExercise(exerciseName: name, muscleTarget: target,
+                movementPattern: service.exerciseMetadata(forExerciseName: name, muscleTarget: target).movementPattern,
+                role: service.proceduralExerciseRole(for: name, muscleTarget: target), prescribedSets: sets)
+        }
+        return .init(menus: menus, blueprint: plan.blueprint, weekNumber: plan.weekNumber,
+            lockedPrefixCounts: plan.lockedPrefixCounts, retainedKeysByDay: plan.retainedKeysByDay,
+            exerciseHistory: plan.exerciseHistory, selectionFocusIntents: plan.selectionFocusIntents,
+            roleFloorAdmission: plan.roleFloorAdmission)
     }
 
     private func checkConsolidationProtections(baseline: ClaudeService.SubstitutionPlanningBaseline,
