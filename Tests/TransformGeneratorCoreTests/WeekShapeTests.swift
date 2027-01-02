@@ -62,7 +62,8 @@ final class WeekShapeTests: XCTestCase {
                         ("Cable Face Pull", "Rear Deltoids"), ("Prone Incline Dumbbell Rear Delt Raise", "Rear Deltoids"), ("EZ-Bar Curl", "Biceps")]
 
     private func finished(legs: [(String, String)], upper: [(String, String)]? = nil, pull: [(String, String)]? = nil,
-                          week: Int = 1, lastWeek: [WorkoutDayResponse] = []) throws -> (menus: [[Slot]], style: (Int) -> String) {
+                          arms: [(String, String)] = [], week: Int = 1, lastWeek: [WorkoutDayResponse] = [],
+                          saved: [String: String] = [:]) throws -> (menus: [[Slot]], style: (Int) -> String) {
         let intent = service.trainingIntentPlan(from: PlanningPersonaFixtures.analysis(
             PlanningPersonaFixtures.ownerShaped(sleep: "5-6 hours")))
         let blueprint = service.programBlueprint(for: intent, weekNumber: week)
@@ -71,12 +72,13 @@ final class WeekShapeTests: XCTestCase {
             case "Lower": return slots(legs)
             case "Upper": return slots(upper ?? self.upper)
             case "Pull": return slots(pull ?? self.pull)
+            case "Arms": return slots(arms)
             default: return []
             }
         }
         XCTAssertTrue(chosen.contains { !$0.isEmpty })
         return (service.completingWeekShape(chosen, blueprint: blueprint, weekNumber: week, previousWeekDays: lastWeek,
-                                            lockedPrefixCounts: chosen.map { _ in 0 }, excluding: []),
+                                            lockedPrefixCounts: chosen.map { _ in 0 }, excluding: [], savedReplacements: saved),
                 { self.style(blueprint, $0) })
     }
 
@@ -96,22 +98,110 @@ final class WeekShapeTests: XCTestCase {
         XCTAssertEqual(names(result, "Lower"), ["Leg Press", "Seated Leg Curl", "Cable Pull-Through", "Standing Calf Raise", "Cable Crunch"])
     }
 
-    func testBackWorkMovesToAFullUpperDayInPlaceOfARearDeltLift() throws {
-        let result = try finished(legs: [("Leg Press", "Quads"), ("Cable Pull-Through", "Glutes")])
+    private let completeLegs = [("Leg Press", "Quads"), ("Cable Pull-Through", "Glutes")]
+
+    func testAFullUpperDayGetsARowInPlaceOfARearDeltLiftAndPullKeepsItsOwn() throws {
+        let result = try finished(legs: completeLegs)
         XCTAssertEqual(names(result, "Upper"), ["Machine Incline Press", "Cable Lateral Raise", "Machine Lateral Raise",
-                                                "Chest-Supported Row", "Cable Fly", "Cable Crunch"])
-        XCTAssertEqual(names(result, "Pull"), ["Pull-Up (Weighted or Assisted)", "Single-Arm Dumbbell Row", "Cable Face Pull",
+                                                "Seated Cable Row", "Cable Fly", "Cable Crunch"])
+        XCTAssertEqual(names(result, "Pull"), pull.map(\.0))
+    }
+
+    /// Four back lifts is the week's limit, so one moves. The only row stays; the main pull-up never moves.
+    func testAFourthBackLiftMovesRatherThanAFifthArriving() throws {
+        var lineup = pull
+        lineup[2] = ("Straight-Arm Pulldown", "Lats")
+        lineup[3] = ("Lat Pulldown", "Lats")
+        let result = try finished(legs: completeLegs, pull: lineup)
+        XCTAssertEqual(names(result, "Upper")[3], "Lat Pulldown")
+        XCTAssertEqual(names(result, "Pull"), ["Pull-Up (Weighted or Assisted)", "Single-Arm Dumbbell Row", "Straight-Arm Pulldown",
                                                "Prone Incline Dumbbell Rear Delt Raise", "EZ-Bar Curl"])
     }
 
-    /// The only row stays on Pull; the pulldown moves. The main pull-up never does.
-    func testTheLastRowStaysWithThePullUp() throws {
-        var lineup = pull
-        lineup[2] = ("Lat Pulldown", "Lats")
-        let result = try finished(legs: [("Leg Press", "Quads"), ("Cable Pull-Through", "Glutes")], pull: lineup)
-        XCTAssertTrue(names(result, "Upper").contains("Lat Pulldown"))
-        XCTAssertEqual(Array(names(result, "Pull").prefix(2)), ["Pull-Up (Weighted or Assisted)", "Single-Arm Dumbbell Row"])
+    // MARK: - Three rear-delt lifts on one Pull day
+
+    private let rearDelts = [("Reverse Pec Deck", "Rear Deltoids"), ("Cable Rear Delt Fly", "Rear Deltoids"),
+                             ("Prone Incline Dumbbell Rear Delt Raise", "Rear Deltoids")]
+    private let arms = [("Cable Lateral Raise", "Lateral Deltoids"), ("Bayesian Cable Curl", "Biceps"), ("EZ-Bar Curl", "Biceps"),
+                        ("Cable Kickback", "Triceps"), ("Rope Triceps Pressdown", "Triceps"), ("Machine Lateral Raise", "Lateral Deltoids")]
+
+    func testTheThirdRearDeltLiftBecomesACurlFromAFullArmsDay() throws {
+        let result = try finished(legs: completeLegs, pull: Array(pull.prefix(3)) + rearDelts, arms: arms)
+        XCTAssertEqual(names(result, "Pull"), pull.prefix(3).map(\.0) + ["Reverse Pec Deck", "Cable Rear Delt Fly", "EZ-Bar Curl"])
+        XCTAssertEqual(names(result, "Arms").count, 5)
+        XCTAssertFalse(names(result, "Arms").contains("EZ-Bar Curl"))
     }
+
+    func testTheThirdRearDeltLiftBecomesBackWorkOrGoes() throws {
+        let curl = [("Barbell Curl", "Biceps")]
+        let upperWithRow = [("Machine Incline Press", "Upper Chest"), ("Chest-Supported Row", "Upper Back")]
+        let short = try finished(legs: completeLegs, upper: upperWithRow, pull: Array(pull.prefix(2)) + rearDelts + curl)
+        XCTAssertEqual(names(short, "Pull"), pull.prefix(2).map(\.0) + ["Reverse Pec Deck", "Cable Rear Delt Fly", "Lat Pulldown", "Barbell Curl"])
+        let full = try finished(legs: completeLegs, upper: upperWithRow + [("Seated Cable Row", "Mid Back")],
+                                pull: Array(pull.prefix(2)) + rearDelts + curl)
+        XCTAssertEqual(names(full, "Pull"), pull.prefix(2).map(\.0) + ["Reverse Pec Deck", "Cable Rear Delt Fly", "Barbell Curl"])
+    }
+
+    // MARK: - Lifts swapped with "Prefer this in future workouts"
+
+    private func saved(_ original: String, _ choice: String) -> [String: String] {
+        [ExerciseWeightEntry.canonicalLookupKey(original): choice]
+    }
+
+    func testRepairsNeitherBringBackAReplacedLiftNorDropItsReplacement() throws {
+        let legs = try finished(legs: [("Seated Leg Curl", "Hamstrings"), ("Cable Pull-Through", "Glutes"), ("Machine Leg Extension", "Quads")],
+                                saved: saved("Leg Press", "Belt Squat"))
+        XCTAssertEqual(names(legs, "Lower"), ["Seated Leg Curl", "Cable Pull-Through", "Belt Squat"])
+        let twins = [("Machine Incline Press", "Upper Chest"), ("Chest-Supported Row", "Upper Back"), ("Cable Lateral Raise", "Lateral Deltoids"),
+                     ("Behind-the-Back Cable Lateral Raise", "Lateral Deltoids")]
+        let raises = try finished(legs: completeLegs, upper: twins, saved: saved("Machine Lateral Raise", "Behind-the-Back Cable Lateral Raise"))
+        XCTAssertEqual(names(raises, "Upper"), ["Machine Incline Press", "Chest-Supported Row", "Leaning Dumbbell Lateral Raise",
+                                                "Behind-the-Back Cable Lateral Raise"])
+    }
+
+    /// The saved week keeps the original lift, so the replacement arrived as an extra one and could push
+    /// an unrelated lift out. One lift on each day is replaced in turn; nothing else may change.
+    func testAReplacementTakesItsLiftsPlaceNextWeekAndNothingElseChanges() throws {
+        let lifter = PlanningPersonaFixtures.ownerShaped(sleep: "5-6 hours")
+        let intent = service.trainingIntentPlan(from: PlanningPersonaFixtures.analysis(lifter))
+        let week1 = PlanningPersonaFixtures.block(lifter, service: service, weeks: 1)[0]
+        let known = Set(week1.names.map(ExerciseWeightEntry.canonicalLookupKey))
+        var checked = 0
+        for day in week1.menus.indices {
+            var pair: (String, String)?
+            for lift in week1.menus[day].reversed() where pair == nil && week1.names.filter({ $0 == lift.exerciseName }).count == 1 {
+                let choice = service.exerciseMetadataCatalog.values.map(\.canonicalName).sorted().first {
+                    !known.contains(ExerciseWeightEntry.canonicalLookupKey($0))
+                        && ExerciseReplacement.compatible(originalName: lift.exerciseName, candidateName: $0)
+                }
+                if let choice { pair = (lift.exerciseName, choice) }
+            }
+            guard let (original, choice) = pair else { continue }
+            checked += 1
+            let week2 = service.preSelectedExercisePlan(
+                for: service.programBlueprint(for: intent, weekNumber: 2), trainingIntent: intent, weekNumber: 2,
+                previousWeekDays: week1.days,
+                exerciseHistory: .init(painExercises: [], equipmentSkipExercises: [], priorMesocycleExercises: [],
+                                       mesocycleIndex: 0, preferredReplacements: saved(original, choice)))
+            XCTAssertEqual(week2.menus.map { $0.map(\.exerciseName).sorted() },
+                           week1.menus.map { $0.map { $0.exerciseName == original ? choice : $0.exerciseName }.sorted() },
+                           "\(original) -> \(choice)")
+        }
+        XCTAssertGreaterThanOrEqual(checked, 4, "Premise")
+    }
+
+    func testSavedChoicesFollowAChainAndDropWhatTheLifterLeavesOut() {
+        func usable(_ saved: [String: String], pain: Set<String> = []) -> [String: String] {
+            service.usableReplacements(.init(painExercises: pain, equipmentSkipExercises: [], priorMesocycleExercises: [],
+                                             mesocycleIndex: 0, preferredReplacements: saved))
+        }
+        let key = ExerciseWeightEntry.canonicalLookupKey
+        let chain = [key("Cable Curl"): "EZ-Bar Curl", key("EZ-Bar Curl"): "Barbell Curl"]
+        XCTAssertEqual(usable(chain), [key("Cable Curl"): "Barbell Curl", key("EZ-Bar Curl"): "Barbell Curl"])
+        XCTAssertEqual(usable(chain, pain: [key("Barbell Curl")]), [:])
+    }
+
+    // MARK: - Blocks already under way
 
     /// Installing this in the middle of a block must not change that block's lifts.
     func testABlockAlreadyUnderWayIsLeftAlone() throws {
@@ -122,10 +212,20 @@ final class WeekShapeTests: XCTestCase {
             })
         }
         let lastWeek = [day(1, "Upper Session", upper), day(2, "Lower Session", legs), day(5, "Pull Session", pull)]
+        // A lift planning added in week 2 goes; last week's stay.
+        let grown = try finished(legs: legs, pull: pull + [("Lat Pulldown", "Lats")], week: 2, lastWeek: lastWeek)
+        XCTAssertEqual(names(grown, "Pull"), pull.map(\.0))
         let result = try finished(legs: legs, week: 2, lastWeek: lastWeek)
         XCTAssertEqual(names(result, "Lower"), legs.map(\.0))
         XCTAssertEqual(names(result, "Upper"), upper.map(\.0))
         XCTAssertEqual(names(result, "Pull"), pull.map(\.0))
+    }
+
+    func testTwoFacePullsBecomeTwoLifts() throws {
+        var lineup = pull
+        lineup[4] = ("Cable Face Pull with External Rotation", "Rear Deltoids")
+        let result = try finished(legs: completeLegs, upper: [("Chest-Supported Row", "Upper Back")], pull: lineup)
+        XCTAssertEqual(names(result, "Pull")[4], "Reverse Pec Deck")
     }
 
     func testTwoVersionsOfOneLiftBecomeTwoLifts() throws {

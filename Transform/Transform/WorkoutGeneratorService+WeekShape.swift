@@ -8,10 +8,12 @@ import Foundation
 // previous block's lineup is rebuilt first and never consults that order.
 
 extension ClaudeService {
-    /// Loading weeks: one big leg lift, one hip hinge or glute lift, and back work on an Upper day.
+    /// Loading weeks: one big leg lift, one hip hinge or glute lift, back work on an Upper day, and no
+    /// more than two rear-delt-only lifts on a Pull day.
     ///
-    /// Each repair trades within the slots the week already has. In weeks 2 and 3 a repair runs only to
-    /// keep what last week had, so a block already under way never changes its lifts.
+    /// In weeks 2 and 3 a repair runs only to keep what last week had. A lift the lifter swapped for
+    /// another with "Prefer this in future workouts" is not brought back: their choice is offered in its
+    /// place, and is never traded away here (it may move to another day).
     /// EvidenceProfile.md SHAPE-001. Pinned by WeekShapeTests.
     func completingWeekShape(
         _ menus: [[PreSelectedExercise]],
@@ -19,7 +21,8 @@ extension ClaudeService {
         weekNumber: Int,
         previousWeekDays: [WorkoutDayResponse],
         lockedPrefixCounts: [Int],
-        excluding excludedKeys: Set<String>
+        excluding excludedKeys: Set<String>,
+        savedReplacements: [String: String] = [:]
     ) -> [[PreSelectedExercise]] {
         guard !MesocyclePhase.isDeloadWeek(weekNumber) else { return menus }
         let lastWeek = previousWeekDays.filter { !$0.isRestDay }.map { day in
@@ -34,6 +37,16 @@ extension ClaudeService {
                 && !reportedShoulderPainImplicates(exerciseName: name, muscleTarget: target,
                                                    injuryRiskFocus: blueprint.injuryRiskFocus)
         }
+        var updated = menus
+        let chosenByLifter = Set(savedReplacements.values.map(ExerciseWeightEntry.canonicalLookupKey))
+        func isChosen(_ item: PreSelectedExercise) -> Bool {
+            chosenByLifter.contains(ExerciseWeightEntry.canonicalLookupKey(item.exerciseName))
+        }
+        /// What to offer for each option: the lifter's own choice where they replaced it for good.
+        func offered(_ options: [(name: String, target: String)]) -> [(name: String, target: String)] {
+            options.map { (name: savedReplacements[ExerciseWeightEntry.canonicalLookupKey($0.name)] ?? $0.name, target: $0.target) }
+        }
+        func plannedNames() -> Set<String> { Set(updated.joined().map { normalizeExerciseName($0.exerciseName) }) }
         func slot(_ name: String, _ target: String) -> PreSelectedExercise {
             PreSelectedExercise(
                 exerciseName: name, muscleTarget: target,
@@ -43,7 +56,6 @@ extension ClaudeService {
         func pairs(_ menu: [PreSelectedExercise], without index: Int? = nil) -> [(name: String, target: String)] {
             menu.indices.filter { $0 != index }.map { (name: menu[$0].exerciseName, target: menu[$0].muscleTarget) }
         }
-        var updated = menus
 
         // Weeks 2 and 3 may not add lifts. Week 1's last steps can leave a day at five, and planning
         // the next week filled the sixth slot with something new.
@@ -63,12 +75,13 @@ extension ClaudeService {
         // Leg day.
         let legDays = updated.indices.filter { ["Lower", "Legs"].contains(style($0)) && !updated[$0].isEmpty }
         func replaceQuadIsolation(with options: [(name: String, target: String)]) {
-            let planned = Set(updated.joined().map { normalizeExerciseName($0.exerciseName) })
+            let planned = plannedNames()
             for day in legDays {
                 guard let index = updated[day].lastIndex(where: {
                     trains("quads", $0.exerciseName, $0.muscleTarget) && !isBigLegLift($0.exerciseName, $0.muscleTarget)
+                        && !isChosen($0)
                 }) else { continue }
-                guard let option = options.first(where: {
+                guard let option = offered(options).first(where: {
                     isAllowed($0.name, $0.target) && !planned.contains(normalizeExerciseName($0.name))
                         && dayPatternCapAllows(candidateName: $0.name, candidateTarget: $0.target, in: pairs(updated[day], without: index))
                 }) else { continue }
@@ -96,41 +109,41 @@ extension ClaudeService {
                                         ("Barbell Hip Thrust", "Glutes")])
         }
 
-        // Upper day. A back lift moves over from the day that holds most of them, so the week's back
-        // work is spread, not increased. On a full day it takes the place of a rear-delt lift, or else
-        // of the second of two lifts for the same muscle that is also trained on two other days.
+        func backSlots(_ day: Int) -> [Int] {
+            updated[day].indices.filter { trains("back", updated[day][$0].exerciseName, updated[day][$0].muscleTarget) }
+        }
+        func weeklyBackLifts() -> Int { updated.indices.reduce(0) { $0 + backSlots($1).count } }
+        let rearDeltsAreFocus = blueprint.priorityAllocations.contains {
+            exerciseCredits(slot("Reverse Pec Deck", "Rear Deltoids"), $0.area)
+        }
+        func isRearDeltOnly(_ item: PreSelectedExercise) -> Bool {
+            exerciseMetadata(forExerciseName: item.exerciseName, muscleTarget: item.muscleTarget).primaryAreas
+                .allSatisfy { normalizedPriorityText($0) == normalizedPriorityText("Rear Deltoids") }
+        }
+        func locked(_ day: Int) -> Int { lockedPrefixCounts.indices.contains(day) ? lockedPrefixCounts[day] : 0 }
+        func firstFit(_ options: [(name: String, target: String)], day: Int, without index: Int?) -> (name: String, target: String)? {
+            let planned = plannedNames()
+            return offered(options).first {
+                isAllowed($0.name, $0.target) && !planned.contains(normalizeExerciseName($0.name))
+                    && dayPatternCapAllows(candidateName: $0.name, candidateTarget: $0.target, in: pairs(updated[day], without: index))
+            }
+        }
+
+        // Upper day. With three back lifts or fewer in the week it gets a row of its own; with four or
+        // more, one moves over from the day that holds most. On a full day it takes the place of a
+        // rear-delt lift, or else of the second of two lifts for the same muscle that is also trained
+        // on two other days.
         for upper in updated.indices where style(upper) == "Upper" && !updated[upper].isEmpty {
-            func hasBack(_ lifts: [(name: String, target: String)]) -> Bool {
-                lifts.contains { trains("back", $0.name, $0.target) }
-            }
-            let lastUpper = lastByStyle["Upper"]?.first
-                .map { lifts in lifts.map { (name: $0.exerciseName, target: $0.muscleTarget) } }
-            guard !hasBack(pairs(updated[upper])), lastUpper.map(hasBack) ?? true else { continue }
-            func backSlots(_ day: Int) -> [Int] {
-                updated[day].indices.filter { trains("back", updated[day][$0].exerciseName, updated[day][$0].muscleTarget) }
-            }
-            guard let giver = updated.indices.filter({ $0 != upper }).max(by: { backSlots($0).count < backSlots($1).count }),
-                  backSlots(giver).count >= 3, updated[giver].count > 5 else { continue }
-            let prefix = lockedPrefixCounts.indices.contains(giver) ? lockedPrefixCounts[giver] : 0
-            let movable = backSlots(giver).filter { $0 >= prefix && updated[giver][$0].role != .anchor }
-            // A row before a pulldown, unless it is the giving day's only row and works the lats: then
-            // it is what balances that day's pull-up, and the pulldown moves.
-            let rows = backSlots(giver).filter { horizontalPullPatterns.contains(updated[giver][$0].movementPattern) }
-            let keepsRow = rows.count == 1 && trains("lats", updated[giver][rows[0]].exerciseName, updated[giver][rows[0]].muscleTarget)
-            guard let from = (keepsRow ? nil : movable.last(where: { rows.contains($0) }))
-                    ?? movable.last(where: { !rows.contains($0) }) else { continue }
-            let moved = updated[giver][from]
+            let lastUpperBack = (lastByStyle["Upper"]?.first ?? []).filter { trains("back", $0.exerciseName, $0.muscleTarget) }
+            guard backSlots(upper).isEmpty, lastByStyle["Upper"]?.first == nil || !lastUpperBack.isEmpty else { continue }
 
             var replaced: Int?
             if updated[upper].count >= 6 {
-                let rearDelts = updated[upper].indices.filter { index in
-                    let item = updated[upper][index]
-                    let metadata = exerciseMetadata(forExerciseName: item.exerciseName, muscleTarget: item.muscleTarget)
-                    return metadata.primaryAreas.allSatisfy { normalizedPriorityText($0) == normalizedPriorityText("Rear Deltoids") }
-                        && !blueprint.priorityAllocations.contains { exerciseCredits(item, $0.area) }
-                }
                 let elsewhere = updated.indices.filter { $0 != upper }.contains { day in
                     updated[day].contains { exerciseCredits($0, "Rear Deltoids") }
+                }
+                let rearDelts = rearDeltsAreFocus || !elsewhere ? [] : updated[upper].indices.filter {
+                    isRearDeltOnly(updated[upper][$0]) && !isChosen(updated[upper][$0])
                 }
                 let twins = updated[upper].indices.filter { index in
                     let item = updated[upper][index]
@@ -138,60 +151,133 @@ extension ClaudeService {
                     func shares(_ other: PreSelectedExercise) -> Bool {
                         exerciseMetadata(forExerciseName: other.exerciseName, muscleTarget: other.muscleTarget).primaryAreas == areas
                     }
-                    return item.role == .accessory && updated[upper][..<index].contains(where: shares)
+                    return item.role == .accessory && !isChosen(item) && updated[upper][..<index].contains(where: shares)
                         && updated.indices.filter { $0 != upper && updated[$0].contains(where: shares) }.count >= 2
                 }
-                guard let last = (elsewhere ? rearDelts.last : nil) ?? twins.last else { continue }
+                guard let last = rearDelts.last ?? twins.last else { continue }
                 replaced = last
             }
-            guard dayPatternCapAllows(candidateName: moved.exerciseName, candidateTarget: moved.muscleTarget,
-                                      in: pairs(updated[upper], without: replaced)) else { continue }
-            if let replaced { updated[upper][replaced] = moved } else { updated[upper].append(moved) }
-            updated[giver].remove(at: from)
 
-            // The row that moved may have been the giving day's only one. Two overhead pulls and no row
-            // on Pull day is what the back-balance rule exists to prevent, so the second becomes a row
-            // for the same muscle.
-            let left = backSlots(giver)
-            guard left.count >= 2, left.allSatisfy({ verticalPullPatterns.contains(updated[giver][$0].movementPattern) }),
-                  let second = left.last(where: { $0 >= prefix && updated[giver][$0].role != .anchor }) else { continue }
-            let planned = Set(updated.joined().map { normalizeExerciseName($0.exerciseName) })
-            let target = updated[giver][second].muscleTarget
-            if let row = ["Single-Arm Dumbbell Row", "Single-Arm Cable Row"].first(where: { name in
-                normalizedPriorityText(target) == normalizedPriorityText("Lats") && isAllowed(name, target)
-                    && !planned.contains(normalizeExerciseName(name))
-                    && dayPatternCapAllows(candidateName: name, candidateTarget: target, in: pairs(updated[giver], without: second))
-            }) {
-                updated[giver][second] = slot(row, target)
+            var added: PreSelectedExercise?
+            if weeklyBackLifts() <= 3 {
+                let rows: [(name: String, target: String)] = lastUpperBack.isEmpty
+                    ? [("Chest-Supported Row", "Upper Back"), ("Seated Cable Row", "Mid Back"), ("Wide-Grip Cable Row", "Upper Back"), ("Machine Row", "Mid Back")]
+                    : lastUpperBack.map { (name: $0.exerciseName, target: $0.muscleTarget) }
+                added = firstFit(rows, day: upper, without: replaced).map { slot($0.name, $0.target) }
+            } else if let giver = updated.indices.filter({ $0 != upper }).max(by: { backSlots($0).count < backSlots($1).count }),
+                      backSlots(giver).count >= 3, updated[giver].count > 5 {
+                // A row before a pulldown, unless it is the giving day's only row: that one balances
+                // the pull-up, so the pulldown moves.
+                let rows = backSlots(giver).filter { horizontalPullPatterns.contains(updated[giver][$0].movementPattern) }
+                let movable = backSlots(giver).filter { index in
+                    index >= locked(giver) && updated[giver][index].role != .anchor && rows != [index]
+                        && dayPatternCapAllows(candidateName: updated[giver][index].exerciseName,
+                                               candidateTarget: updated[giver][index].muscleTarget,
+                                               in: pairs(updated[upper], without: replaced))
+                }
+                if let from = movable.last(where: { rows.contains($0) }) ?? movable.last {
+                    added = updated[giver].remove(at: from)
+                }
+            }
+            guard let added else { continue }
+            if let replaced { updated[upper][replaced] = added } else { updated[upper].append(added) }
+        }
+
+        // Pull day, only as a block starts. A third lift for the rear delts alone gives way to what the
+        // day is short of: a curl, moved from a six-lift Arms day, then a back lift, or else nothing.
+        if lastWeek.isEmpty, !rearDeltsAreFocus {
+            for day in updated.indices where style(day) == "Pull" {
+                let rearDelts = updated[day].indices.filter { isRearDeltOnly(updated[day][$0]) }
+                guard rearDelts.count >= 3,
+                      let extra = rearDelts.last(where: { $0 >= locked(day) && !isChosen(updated[day][$0]) }) else { continue }
+                func curls(_ other: Int) -> [Int] {
+                    updated[other].indices.filter { trains("biceps", updated[other][$0].exerciseName, updated[other][$0].muscleTarget) }
+                }
+                if curls(day).isEmpty,
+                   let arms = updated.indices.first(where: { style($0) == "Arms" && updated[$0].count > 5 && curls($0).count >= 2 }),
+                   let curl = curls(arms).last(where: { index in
+                       index >= locked(arms) && dayPatternCapAllows(
+                           candidateName: updated[arms][index].exerciseName, candidateTarget: updated[arms][index].muscleTarget,
+                           in: pairs(updated[day], without: extra))
+                   }) {
+                    updated[day][extra] = updated[arms].remove(at: curl)
+                } else if weeklyBackLifts() <= 3, let lift = firstFit(
+                    [("Lat Pulldown", "Lats"), ("Seated Cable Row", "Mid Back"), ("Machine Lat Pulldown", "Lats"), ("Machine Row", "Mid Back")],
+                    day: day, without: extra) {
+                    updated[day][extra] = slot(lift.name, lift.target)
+                } else if updated[day].count > 5 {
+                    updated[day].remove(at: extra)
+                }
             }
         }
+
         // Two versions of one lift in a day are one lift done twice: the cable raise is already done with
-        // the cable behind the back, and a rope and a V-bar press the same way. Only as a block starts.
+        // the cable behind the back, a rope and a V-bar press the same way, and so do two face pulls. Only as
+        // a block starts.
         // Arms day is left to `finalizePressdownReduction`.
         if lastWeek.isEmpty {
             for day in updated.indices where style(day) != "Arms" {
-                func second(of isTwin: (String) -> Bool) -> Int? {
+                // The later of the two changes, unless it is the one the lifter chose.
+                func extra(of isTwin: (String) -> Bool) -> Int? {
                     let found = updated[day].indices.filter { isTwin(updated[day][$0].exerciseName.lowercased()) }
-                    return found.count >= 2 ? found.last : nil
+                    return found.count >= 2 ? found.last(where: { !isChosen(updated[day][$0]) }) : nil
                 }
-                let raise = second(of: { $0 == "cable lateral raise" || $0 == "behind-the-back cable lateral raise" })
-                let pressdown = second(of: { $0.contains("pressdown") })
-                for (index, options) in [
-                    (raise, ["Leaning Dumbbell Lateral Raise", "Dumbbell Lateral Raise", "Machine Lateral Raise"]),
-                    (pressdown, ["Overhead Cable Triceps Extension", "EZ-Bar Skull Crusher"])
-                ] {
-                    guard let index else { continue }
-                    let planned = Set(updated.joined().map { normalizeExerciseName($0.exerciseName) })
+                let twins: [(isTwin: (String) -> Bool, options: [String])] = [
+                    ({ $0 == "cable lateral raise" || $0 == "behind-the-back cable lateral raise" },
+                     ["Leaning Dumbbell Lateral Raise", "Dumbbell Lateral Raise", "Machine Lateral Raise"]),
+                    ({ $0.contains("pressdown") }, ["Overhead Cable Triceps Extension", "EZ-Bar Skull Crusher"]),
+                    ({ $0.contains("face pull") }, ["Reverse Pec Deck", "Cable Rear Delt Fly", "Prone Incline Dumbbell Rear Delt Raise"])
+                ]
+                for (isTwin, options) in twins {
+                    guard let index = extra(of: isTwin) else { continue }
                     let target = updated[day][index].muscleTarget
-                    guard let name = options.first(where: {
-                        isAllowed($0, target) && !planned.contains(normalizeExerciseName($0))
-                            && dayPatternCapAllows(candidateName: $0, candidateTarget: target, in: pairs(updated[day], without: index))
-                    }) else { continue }
-                    updated[day][index] = slot(name, target)
+                    guard let option = firstFit(options.map { (name: $0, target: target) }, day: day, without: index) else { continue }
+                    updated[day][index] = slot(option.name, option.target)
                 }
             }
         }
         return updated
+    }
+
+    /// The saved "Prefer this in future workouts" choices that can be used now, by the replaced lift's
+    /// key. Follows a chain (A to B, later B to C) to its end; a choice the lifter now leaves out, or
+    /// keeps finding taken, is dropped.
+    func usableReplacements(_ history: ExerciseHistoryContext?) -> [String: String] {
+        guard let history else { return [:] }
+        let saved = history.preferredReplacements
+        let unwanted = history.painExercises.union(history.equipmentSkipExercises)
+        var result: [String: String] = [:]
+        for (source, first) in saved {
+            var seen: Set<String> = [source]
+            var choice = first
+            var choiceKey = ExerciseWeightEntry.canonicalLookupKey(first)
+            while seen.insert(choiceKey).inserted, let next = saved[choiceKey] {
+                choice = next
+                choiceKey = ExerciseWeightEntry.canonicalLookupKey(next)
+            }
+            if choiceKey != source, !unwanted.contains(choiceKey) { result[source] = choice }
+        }
+        return result
+    }
+
+    /// Last week as the lifter wants it repeated: each replaced lift becomes the one chosen for it. The
+    /// saved week keeps the original, so the replacement used to arrive as an extra lift and, on a full
+    /// day, push an unrelated one out. Pinned by WeekShapeTests.
+    func applyingSavedReplacements(_ replacements: [String: String], to days: [WorkoutDayResponse]?) -> [WorkoutDayResponse]? {
+        guard let days, !replacements.isEmpty else { return days }
+        return days.map { day in
+            var keys = Set(day.exercises.map { ExerciseWeightEntry.canonicalLookupKey($0.exerciseName) })
+            let exercises = day.exercises.map { lift -> WorkoutExerciseResponse in
+                guard let choice = replacements[ExerciseWeightEntry.canonicalLookupKey(lift.exerciseName)],
+                      ExerciseReplacement.compatible(originalName: lift.exerciseName, candidateName: choice),
+                      keys.insert(ExerciseWeightEntry.canonicalLookupKey(choice)).inserted else { return lift }
+                return WorkoutExerciseResponse(
+                    exerciseName: choice, sets: lift.sets, reps: lift.reps, tempo: lift.tempo, restSeconds: lift.restSeconds,
+                    notes: lift.notes, muscleTarget: lift.muscleTarget, targetRIR: lift.targetRIR, coachingSource: lift.coachingSource)
+            }
+            return WorkoutDayResponse(dayNumber: day.dayNumber, dayName: day.dayName, muscleGroups: day.muscleGroups,
+                                      isRestDay: day.isRestDay, notes: day.notes, exercises: exercises)
+        }
     }
 
     /// Declares core as support on a day that holds last week's core lift. Week 1 declares it when it
@@ -225,7 +311,7 @@ extension ClaudeService {
 
     /// Deload: a focus muscle trained with many small lifts kept its full volume, because two sets a
     /// lift is what each already had (side delts 10 and 10). One lift at a time gives way to a lift from
-    /// last week for an unmarked muscle, until every High focus muscle is at least 15% down.
+    /// last week for a muscle that is not a High focus, until every High focus muscle is at least 15% down.
     /// EvidenceProfile.md DEL-001. Pinned by DeloadDoseTests.
     func restingFocusMuscles(
         _ menus: [[PreSelectedExercise]],

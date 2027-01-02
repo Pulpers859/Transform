@@ -161,6 +161,9 @@ final class RecoveryModulationTests: XCTestCase {
         let constrained = service.adjustedPriorityIntent(intent, using: calibration(tier: .constrained))
         XCTAssertEqual(constrained.weeklyDirectSetTarget, 10.0, accuracy: 0.001,
                        "Constrained must cap a High priority at the band midpoint")
+        XCTAssertEqual(service.recoveryCappedDirectTarget(12.5, priorityLevel: "High", tier: .constrained, area: "Lateral Deltoids"), 12,
+                       "Side delts keep the top of the band: raises cost little recovery")
+        XCTAssertEqual(service.recoveryCappedDirectTarget(12.5, priorityLevel: "High", tier: .restricted, area: "Lateral Deltoids"), 8)
 
         let ready = service.adjustedPriorityIntent(intent, using: calibration(tier: .ready))
         XCTAssertEqual(ready.weeklyDirectSetTarget, 12.5, accuracy: 0.001,

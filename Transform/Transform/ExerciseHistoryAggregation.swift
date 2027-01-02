@@ -241,6 +241,11 @@ enum ExerciseHistoryAggregator {
                     let preferred = exercise.preferredReplacementName
                     guard result[key] == nil, !preferred.isEmpty,
                           ExerciseReplacement.compatible(originalName: exercise.exerciseName, candidateName: preferred) else { continue }
+                    // Newest first, so an older choice that would lead back to this lift lost: swapped A
+                    // for B, later B for A again.
+                    var end = ExerciseWeightEntry.canonicalLookupKey(preferred)
+                    while end != key, let next = result[end] { end = ExerciseWeightEntry.canonicalLookupKey(next) }
+                    guard end != key else { continue }
                     result[key] = preferred
                 }
             }

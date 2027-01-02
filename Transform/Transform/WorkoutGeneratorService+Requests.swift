@@ -317,7 +317,7 @@ extension ClaudeService {
             rules.append("- A day's rest/training status does not match the Weekly Blueprint. Set `isRestDay` to exactly what the blueprint specifies for every day named in the issues. A day the blueprint marks as rest must have `isRestDay` true and an EMPTY exercises array. A day the blueprint marks for training must have `isRestDay` false and must carry that day's exercises from the Pre-Selected Exercise Menu, in the given order with the given set counts. Do not add, drop, or renumber days to resolve this, and change nothing about any day the issues do not name.")
         }
 
-        // The effort field. `targetRIR` is the one prescription number the model owns outright, and
+        // The effort field. `targetRIR` is a number the model may ease but not harden (`weeklyTargetRIR`), and
         // both findings about it are repairable without touching the locked menu.
         if issues.contains(where: { $0.contains("on a Restricted-recovery week") }) {
             rules.append("- Recovery is Restricted this week. Raise `targetRIR` on each flagged accessory or core exercise so it sits further from failure — 2 or 3 rather than 0 or 1. Leave the loads, sets and reps alone, and do not soften the heavy compounds: the cut belongs to accessory effort, not to the main lifts.")
@@ -853,8 +853,8 @@ extension ClaudeService {
             """
         case 3:
             return """
-            Week 3 — Peak effort. The menu carries the mesocycle's highest set counts; the rep
-            ranges stay the block's own. Raise EFFORT, not the load range: program working sets
+            Week 3 — Peak effort. The menu has already set this week's set counts, which may be the
+            same as week 2's; do not claim they rose. The rep ranges stay the block's own. Raise EFFORT, not the load range: program working sets
             at RPE 8-9 (about 1 rep in reserve) and keep each exercise's rep range unchanged. Keep
             postural/injury-driven warm-ups non-negotiable — this is the week form breaks down
             first, so bias the notes toward bracing and control.

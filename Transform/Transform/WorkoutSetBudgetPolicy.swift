@@ -10,8 +10,10 @@ enum WorkoutSetBudgetPolicy {
         recoveryTight ? 2 : 3
     }
 
-    static func maintenanceCeiling(recoveryTight: Bool) -> Double {
-        recoveryTight ? 8 : 10
+    /// Back keeps 10 on short recovery: one "Back" ceiling pays for both the lats and the upper back,
+    /// and 8 left each of them 3 to 5 sets (panel 2027-01-02, judgement). EvidenceProfile.md MAINT-001.
+    static func maintenanceCeiling(recoveryTight: Bool, group: String) -> Double {
+        recoveryTight && group != "Back" ? 8 : 10
     }
 
     static func normalWeeklyPriorityCeiling(target: Double) -> Double {

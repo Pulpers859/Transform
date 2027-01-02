@@ -283,7 +283,7 @@ extension ClaudeService {
                     sum + (accounting.exercises[day][index].groupTargets[group] ? Double(candidate[day][index].prescribedSets) : 0)
                 }
             }
-            guard debit <= limits.maintenanceFundingCeiling else {
+            guard debit <= limits.maintenanceFundingCeiling(for: item.label) else {
                 return .rejected(.maintenanceCeiling(group: item.label))
             }
             guard !item.residueOnly else { continue }

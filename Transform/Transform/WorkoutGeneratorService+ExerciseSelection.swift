@@ -1677,7 +1677,6 @@ extension ClaudeService {
     ) -> Bool {
         let recoveryTight = blueprint.calibration.recoveryConstrained
             || blueprint.calibration.poorNutritionAdherence
-        let maintenanceCeiling = recoveryTight ? 8 : 10
         // How many DISTINCT movements a non-priority group may hold is decided by what its
         // weekly ceiling can pay for at a dose worth programming. That dose is three sets, not
         // two.
@@ -1701,7 +1700,9 @@ extension ClaudeService {
         // of 10 — one fewer than before in both cases. The rescue sweeps pass 2, which reproduces
         // the previous numbers exactly (4 and 5), so tightening dose quality can never be the
         // reason a day menu ends up too short to ship.
-        let maxMeaningfulSlots = (maintenanceCeiling + meaningfulDoseSets - 1) / meaningfulDoseSets
+        //
+        // The ceiling is per group (`WorkoutSetBudgetPolicy.maintenanceCeiling`): back holds 10 on
+        // short recovery too, so it may hold a fourth movement there.
 
         // Prioritized groups are no longer skipped outright. They are counted on their RESIDUE —
         // the movements no priority allocation pays for — because that residue is funded from the
@@ -1729,7 +1730,8 @@ extension ClaudeService {
                 distinctNames.insert(normalizeExerciseName(exercise.name))
             }
 
-            guard distinctNames.count <= maxMeaningfulSlots else { return false }
+            let ceiling = Int(WorkoutSetBudgetPolicy.maintenanceCeiling(recoveryTight: recoveryTight, group: group.label))
+            guard distinctNames.count <= (ceiling + meaningfulDoseSets - 1) / meaningfulDoseSets else { return false }
         }
         return true
     }
@@ -1893,6 +1895,8 @@ extension ClaudeService {
         // Only the captured pre-ceiling test replay opts into eight. Every app caller
         // takes the six-exercise default before any menu is sent to AI or fallback.
         let maximumExercisesPerDay = historicalCapacityDiagnosticCeiling == 8 ? 8 : 6
+        let savedReplacements = usableReplacements(exerciseHistory)
+        let previousWeekDays = applyingSavedReplacements(savedReplacements, to: previousWeekDays)
         let previousExercisesByStyle = proceduralPreviousExercisesByStyle(from: previousWeekDays)
         var previousUsageByStyle: [String: Int] = [:]
         var usedAcrossDays = Set<String>()
@@ -2049,7 +2053,8 @@ extension ClaudeService {
                 let dayTrace: ((String) -> Void)? = rotationTrace.map { report in { line in report(dayLabel + line) } }
                 let swapped = swapAccessoriesForNewBlock(
                     selected, used: used, catalog: catalog, rotation: rotation,
-                    avoidedExercises: avoidedExercises,
+                    // A lift the lifter replaced for good is not offered back as a new block's change.
+                    avoidedExercises: avoidedExercises.union(savedReplacements.keys),
                     deprioritizedExercises: deprioritizedExercises, focusPrimeCap: focusPrimeCap,
                     style: styleKey, injuryRiskFocus: blueprint.injuryRiskFocus,
                     existingMenus: allMenus, blueprint: blueprint,
@@ -2307,7 +2312,7 @@ extension ClaudeService {
                 blueprint: blueprint, previousWeekDays: previousWeekDays ?? [], excluding: unwanted)
             : completingWeekShape(
                 balancedMenus, blueprint: blueprint, weekNumber: weekNumber, previousWeekDays: previousWeekDays ?? [],
-                lockedPrefixCounts: lockedPrefixCounts, excluding: unwanted)
+                lockedPrefixCounts: lockedPrefixCounts, excluding: unwanted, savedReplacements: savedReplacements)
         menuPlanningTrace?(MesocyclePhase.isDeloadWeek(weekNumber) ? "deloadContinuity" : "weekShape", heldMenus)
         // Last, so every movement any pass above appended is placed in the session by its role
         // rather than simply landing at the end of the day.
@@ -3968,9 +3973,10 @@ extension ClaudeService {
             for groupIndex in maintenanceGroups.indices
                 where accounting[dayIndex][exerciseIndex].groupTargets[groupIndex] {
                 let projected = maintenanceSets(groupIndex: groupIndex, addingAt: (dayIndex, exerciseIndex))
-                guard projected <= limits.maintenanceFundingCeiling else {
+                let ceiling = limits.maintenanceFundingCeiling(for: maintenanceGroups[groupIndex].label)
+                guard projected <= ceiling else {
                     return .init(kind: .maintenance, subject: maintenanceGroups[groupIndex].label,
-                        projected: projected, limit: limits.maintenanceFundingCeiling)
+                        projected: projected, limit: ceiling)
                 }
             }
 
@@ -4641,7 +4647,15 @@ extension ClaudeService {
             !reportedShoulderPainImplicates(exerciseName: exercise.name, muscleTarget: exercise.target,
                                             injuryRiskFocus: blueprint.injuryRiskFocus)
         }
-        let last = day(in: lastBlock).filter(clearOfReportedPain)
+        let replacements = usableReplacements(history)
+        let lineup = day(in: lastBlock)
+        var keys = Set(lineup.map(\.key))
+        let last = lineup.map { lift -> BlockExercise in
+            guard let choice = replacements[lift.key],
+                  ExerciseReplacement.compatible(originalName: lift.name, candidateName: choice),
+                  keys.insert(ExerciseWeightEntry.canonicalLookupKey(choice)).inserted else { return lift }
+            return BlockExercise(name: choice, target: lift.target)
+        }.filter(clearOfReportedPain)
         guard !last.isEmpty else { return nil }
         // A new priority muscle for this day: last block's lineup was built for something else,
         // so plan the day fresh rather than hand the new focus only the leftover slots.

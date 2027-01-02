@@ -100,8 +100,8 @@ final class MaintenanceDoseFragmentationTests: XCTestCase {
 
         for (label, doses) in maintenanceDoses(blueprint: blueprint, menus: menus) {
             XCTAssertLessThanOrEqual(
-                doses.count, 3,
-                "'\(label)' holds \(doses.count) distinct movements; a ceiling of 8 cannot dose more than 3 meaningfully."
+                doses.count, label == "Back" ? 4 : 3,
+                "'\(label)' holds \(doses.count) distinct movements; a ceiling of 8 (back 10) cannot dose more meaningfully."
             )
         }
     }
@@ -113,8 +113,8 @@ final class MaintenanceDoseFragmentationTests: XCTestCase {
 
         for (label, doses) in maintenanceDoses(blueprint: blueprint, menus: menus) {
             XCTAssertLessThanOrEqual(
-                doses.reduce(0, +), 8,
-                "'\(label)' totals \(doses.reduce(0, +)) weekly sets against a recovery-tight ceiling of 8."
+                doses.reduce(0, +), label == "Back" ? 10 : 8,
+                "'\(label)' totals \(doses.reduce(0, +)) weekly sets against a recovery-tight ceiling of 8 (back 10)."
             )
         }
     }

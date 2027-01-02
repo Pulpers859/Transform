@@ -381,7 +381,7 @@ enum CoachingVoice {
             "Keep the working shoulder pressed down and let the arm sweep through a clean arc without a shrug."
         ],
         Key(pattern: .dip, equipment: .bodyweight): [
-            "Lean the torso forward and keep it there through the whole set so the chest keeps the work.",
+            "Pick one torso angle and keep it for the whole set so the same muscles do the work on every rep.",
             "Descend until the upper arms break parallel, then drive up without letting the shoulders roll forward."
         ],
         Key(pattern: .tricepExtension, equipment: .cable): [
@@ -509,7 +509,7 @@ enum CoachingVoice {
             "Pause briefly at full extension before lowering under control."
         ],
         .calfRaise: [
-            "Take a full stretch at the bottom and a hard pause at the top of every rep.",
+            "Take a full stretch at the bottom, hold it for a beat, then rise without bouncing.",
             "Keep the knee angle constant so the calf works through the whole range."
         ],
         .core: [

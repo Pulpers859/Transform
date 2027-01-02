@@ -521,9 +521,6 @@ extension ClaudeService {
         return issues.filter { seen.insert($0).inserted }
     }
 
-    /// The deterministic menu owns weekly dosage, and the rep range of every lift with a logged
-    /// one (`lockingRepRanges`). Claude supplies other reps, tempo, rest, and coaching prose; this projection keeps its structured payload on the planned set budget
-    /// before scoring, so a model formatting deviation cannot trigger a paid correction pass.
     /// The week's reps in reserve (2, 2, 1, 3). The AI may ask for an easier set, never a harder one:
     /// it was given no number in week 1, and the app grades every logged set against this target.
     /// Carries and timed work keep whatever the AI said. Pinned by WeekShapeTests.
@@ -533,6 +530,10 @@ extension ClaudeService {
         return max(suggested ?? week, week)
     }
 
+    /// The deterministic menu owns weekly dosage, and the rep range of every lift with a logged
+    /// one (`lockingRepRanges`). Claude supplies other reps, tempo, rest, and coaching prose, and may
+    /// ease reps in reserve (`weeklyTargetRIR`); this projection keeps its structured payload on the
+    /// plan before scoring, so a model formatting deviation cannot trigger a paid correction pass.
     func applyingPreselectedSetPrescription(
         to days: [WorkoutDayResponse],
         menus: [[PreSelectedExercise]],
@@ -790,7 +791,6 @@ extension ClaudeService {
     ) -> [String] {
         var issues: [String] = []
         // EvidenceProfile.md MAINT-001 [confidence: low-moderate]
-        let maintenanceCeiling = recoveryTight ? 8.0 : 10.0
         // The band has always had a bottom; only the top was ever enforced. This rule read
         // "zero is a violation, ten is a violation, everything between is fine", so a week
         // shipped Triceps on 2 weekly sets — one Dip — beside Calves on 6, and reported no
@@ -842,6 +842,7 @@ extension ClaudeService {
             guard !isMajorMuscleGroupPrioritized(seed: group.seed, blueprint: blueprint) else { continue }
 
             let directSets = weeklyDirectSets(forGroupAliases: aliases, days: days)
+            let maintenanceCeiling = WorkoutSetBudgetPolicy.maintenanceCeiling(recoveryTight: recoveryTight, group: group.label)
             if directSets > maintenanceCeiling + 0.5 {
                 issues.append(
                     "Non-priority muscle group '\(group.label)' exceeds the maintenance weekly volume ceiling (\(formatStimulusValue(directSets)) sets vs \(formatStimulusValue(maintenanceCeiling))). Maintenance means roughly 6-10 quality sets per week — trim redundant filler instead of stacking volume the recovery budget cannot pay for."

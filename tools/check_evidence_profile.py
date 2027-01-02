@@ -115,26 +115,23 @@ def swift_phase_defaults(svc: str) -> dict[int, dict[str, int]]:
     return phases
 
 
-def swift_maintenance_ceilings(text: str, label: str) -> list[tuple[float, float]]:
-    """Every `maintenanceCeiling` declaration in a file, as (recoveryTight, normal).
+def require_shared_maintenance_ceiling(text: str, label: str) -> None:
+    """Selection and validation must read the ceiling from WorkoutSetBudgetPolicy, like allocation.
 
-    Candidate selection and validation retain local declarations; allocation now uses the
-    separately parsed WorkoutSetBudgetPolicy. The allocator funds to it and the validator grades against it,
-    so a single site drifting means the app is marked down for obeying its own budget.
+    The allocator funds to it and the validator grades against it, so a site with its own number
+    means the app is marked down for obeying its own budget.
     """
-    found = [(float(m.group(1)), float(m.group(2)))
-             for m in re.finditer(r"maintenanceCeiling = recoveryTight \? ([\d.]+) : ([\d.]+)", text)]
-    if not found:
-        die(f"could not parse any maintenanceCeiling in {label} -- this checker is stale")
-    return found
+    if not re.search(r"WorkoutSetBudgetPolicy\.maintenanceCeiling\(recoveryTight: \w+, group: group\.label\)", text):
+        die(f"could not parse the shared maintenanceCeiling call in {label} -- it has its own number, or this checker is stale")
 
 
-def swift_policy_maintenance_ceiling(text: str) -> tuple[float, float]:
+def swift_policy_maintenance_ceiling(text: str) -> tuple[float, str]:
+    """(normal ceiling, the group that keeps it on short recovery)."""
     body = need(re.search(
-        r"static func maintenanceCeiling\(recoveryTight: Bool\) -> Double\s*\{\s*"
-        r"recoveryTight\s*\?\s*([\d.]+)\s*:\s*([\d.]+)\s*\}", text),
+        r"static func maintenanceCeiling\(recoveryTight: Bool, group: String\) -> Double\s*\{\s*"
+        r"recoveryTight && group != \"(\w+)\"\s*\?\s*[\d.]+\s*:\s*([\d.]+)\s*\}", text),
         "maintenanceCeiling in WorkoutSetBudgetPolicy.swift")
-    return float(body.group(1)), float(body.group(2))
+    return float(body.group(2)), body.group(1)
 
 
 def swift_maintenance_floor(text: str) -> float:
@@ -197,16 +194,12 @@ def main() -> int:
 
     # --- 4. Swift maintenance sites must agree, and match the doc ----------------------------
     p_floor = swift_maintenance_floor(read(SET_POLICY))
-    all_ceilings = (swift_maintenance_ceilings(parsing, "+ParsingValidation.swift")
-                    + swift_maintenance_ceilings(selection, "+ExerciseSelection.swift")
-                    + [swift_policy_maintenance_ceiling(read(SET_POLICY))])
-    if len(set(all_ceilings)) != 1:
-        failures.append(
-            f"the {len(all_ceilings)} maintenanceCeiling declarations do not agree: {sorted(set(all_ceilings))}. "
-            f"The allocator funds to one number and the validator grades against another."
-        )
-    p_ceiling = all_ceilings[0][1]
+    require_shared_maintenance_ceiling(parsing, "+ParsingValidation.swift")
+    require_shared_maintenance_ceiling(selection, "+ExerciseSelection.swift")
+    p_ceiling, exempt_group = swift_policy_maintenance_ceiling(read(SET_POLICY))
     maint_row = doc_row(doc, "MAINT-001")
+    if f"except {exempt_group}, which keeps `{p_ceiling:g}`" not in maint_row:
+        failures.append(f"MAINT-001 does not say {exempt_group} keeps {p_ceiling:g} on short recovery")
     m = re.search(r"capped at `([\d.]+)`.*?floored at `([\d.]+)`", maint_row)
     if not m:
         failures.append("MAINT-001 row no longer states 'capped at `N`' and 'floored at `N`'")

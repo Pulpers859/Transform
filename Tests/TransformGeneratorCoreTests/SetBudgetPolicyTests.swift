@@ -56,9 +56,10 @@ final class SetBudgetPolicyTests: XCTestCase {
     func testSharedLimitsPreserveRecoveryNutritionAndBothWeeklyModes() {
         for (recovery, nutrition) in [(false, false), (true, false), (false, true), (true, true)] {
             let limits = service.setBudgetLimits(for: plan(target: 8, recovery: recovery, poorNutrition: nutrition))
-            XCTAssertEqual(limits.maintenance, recovery || nutrition ? 8 : 10)
+            XCTAssertEqual(limits.maintenance(for: "Calves"), recovery || nutrition ? 8 : 10)
+            XCTAssertEqual(limits.maintenance(for: "Back"), 10, "Back pays for the lats and the upper back")
             XCTAssertEqual(WorkoutSetBudgetPolicy.maintenanceFloor(recoveryTight: recovery || nutrition), recovery || nutrition ? 2 : 3)
-            XCTAssertEqual(limits.maintenanceFundingCeiling, recovery || nutrition ? 8.01 : 10.01, accuracy: 0.000001)
+            XCTAssertEqual(limits.maintenanceFundingCeiling(for: "Calves"), recovery || nutrition ? 8.01 : 10.01, accuracy: 0.000001)
             XCTAssertEqual(limits.normalWeeklyPriority[0], 8.01, accuracy: 0.000001)
             XCTAssertEqual(limits.floorWeeklyPriority[0], recovery || nutrition ? 9.18 : 10.88, accuracy: 0.000001)
         }

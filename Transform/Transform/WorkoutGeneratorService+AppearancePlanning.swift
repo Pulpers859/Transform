@@ -77,7 +77,7 @@ extension ClaudeService {
             let targets = accounting.map { $0.directlyTargetsGroup[groupIndex] }
             upper.append(.init(name: "\(group.label) maintenance/residue", coefficients: exercises.indices.map { index in
                 accounting[index].groupTargets[groupIndex] ? Double(floors[index]) : 0
-            }, limit: limits.maintenance))
+            }, limit: limits.maintenance(for: group.label)))
             let coveredDays = menus.indices.map { day in
                 exercises.indices.filter { locations[$0].0 == day && targets[$0] }
             }.filter { !$0.isEmpty }

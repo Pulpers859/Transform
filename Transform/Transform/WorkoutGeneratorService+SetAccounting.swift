@@ -210,7 +210,7 @@ extension ClaudeService {
             let group = accounting.groups[index]
             upper.append(.init(name: "\(group.label) maintenance/residue ceiling", coefficients: vector {
                 accounting.exercises[$0.day][$0.slot].groupTargets[index] ? Double($0.sets) : 0
-            }, limit: limits.maintenanceFundingCeiling))
+            }, limit: limits.maintenanceFundingCeiling(for: group.label)))
             if !group.residueOnly {
                 lower.append(.init(name: "\(group.label) maintenance floor", coefficients: vector {
                     accounting.exercises[$0.day][$0.slot].directlyTargetsGroup[index] ? Double($0.sets) : 0
@@ -303,14 +303,19 @@ extension ClaudeService {
         // maintenance/sessionPriority are raw; use their funding wrappers for +0.01.
         // normalWeeklyPriority already includes +0.01. floorWeeklyPriority includes
         // its historical buffer/margin, but NO added funding tolerance.
-        let maintenance: Double
+        let recoveryTight: Bool
         let normalWeeklyPriority: [Double]
         let floorWeeklyPriority: [Double]
         let sessionPriority: [[Double]]
         let focusMatch: [[Bool]]
         let fatigue: [Int]
 
-        var maintenanceFundingCeiling: Double { maintenance + WorkoutSetBudgetPolicy.fundingTolerance }
+        func maintenance(for group: String) -> Double {
+            WorkoutSetBudgetPolicy.maintenanceCeiling(recoveryTight: recoveryTight, group: group)
+        }
+        func maintenanceFundingCeiling(for group: String) -> Double {
+            maintenance(for: group) + WorkoutSetBudgetPolicy.fundingTolerance
+        }
         func sessionFundingCeiling(day: Int, allocation: Int) -> Double {
             sessionPriority[day][allocation] + WorkoutSetBudgetPolicy.fundingTolerance
         }
@@ -325,7 +330,7 @@ extension ClaudeService {
             }
         }
         return SetBudgetLimits(
-            maintenance: WorkoutSetBudgetPolicy.maintenanceCeiling(recoveryTight: tight),
+            recoveryTight: tight,
             normalWeeklyPriority: allocations.map {
                 WorkoutSetBudgetPolicy.normalWeeklyPriorityCeiling(target: $0.directSetTarget)
             },

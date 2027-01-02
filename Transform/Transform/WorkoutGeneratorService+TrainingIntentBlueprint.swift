@@ -1520,7 +1520,8 @@ extension ClaudeService {
                 recoveryCappedDirectTarget(
                     preRecoveryDirectSets,
                     priorityLevel: normalizedLevel,
-                    tier: calibration.recoveryTier
+                    tier: calibration.recoveryTier,
+                    area: intent.area
                 )
             )
         )
@@ -1599,14 +1600,18 @@ extension ClaudeService {
 
     /// Whole-set recovery cap anchored to the VOL-001 evidence bands:
     /// restricted -> band floor, constrained -> band midpoint, otherwise unchanged.
+    /// Side delts keep the top of the band when constrained: raises are small single-joint lifts, so the
+    /// whole-body recovery this cap protects is barely touched (panel 2027-01-02, judgement).
     /// EvidenceProfile.md SLEEP-002 [confidence: low-moderate].
-    func recoveryCappedDirectTarget(_ target: Double, priorityLevel: String, tier: RecoveryTier) -> Double {
+    func recoveryCappedDirectTarget(_ target: Double, priorityLevel: String, tier: RecoveryTier, area: String = "") -> Double {
         let band = evidenceProfile.directSetTargetsByPriority[priorityLevel]
             ?? evidenceProfile.directSetTargetsByPriority["Medium"]
             ?? 5...8
         switch tier {
         case .restricted:
             return min(target, band.lowerBound)
+        case .constrained where normalizedPriorityText(area).contains("lateral delt") || normalizedPriorityText(area).contains("side delt"):
+            return min(target, band.upperBound)
         case .constrained:
             return min(target, (band.lowerBound + band.upperBound) / 2)
         case .ready, .insufficientData:
