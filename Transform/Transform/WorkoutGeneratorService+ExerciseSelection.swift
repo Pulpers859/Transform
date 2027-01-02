@@ -2179,7 +2179,7 @@ extension ClaudeService {
                     selectionLimit: targetCount,
                     protectedPrefixCount: retainedCount,
                     usedAcrossDays: usedAcrossDays,
-                    avoidedExercises: avoidedExercises,
+                    avoidedExercises: avoidedExercises.union(replaced),
                     selectionAllowed: {
                         self.menuPlanningBudgetsAreFeasible(
                             existingMenus: allMenus,
@@ -2198,7 +2198,7 @@ extension ClaudeService {
                     selectionLimit: targetCount,
                     protectedPrefixCount: retainedCount,
                     usedAcrossDays: usedAcrossDays,
-                    avoidedExercises: avoidedExercises,
+                    avoidedExercises: avoidedExercises.union(replaced),
                     selectionAllowed: {
                         self.menuPlanningBudgetsAreFeasible(
                             existingMenus: allMenus,
